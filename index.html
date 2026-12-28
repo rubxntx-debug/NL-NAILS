@@ -4,6 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>NL Nails | Reserva de Citas</title>
+    <!-- Favicon (Ícono de pestaña) -->
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%234A252A'/%3E%3Cstop offset='100%25' stop-color='%23B57B7B'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='18' fill='url(%23g)'/%3E%3Crect x='3' y='3' width='58' height='58' rx='15' fill='%234A252A' opacity='0.88'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' font-family='Georgia,serif' font-weight='700' font-size='26' fill='%23FBF3E2' letter-spacing='-1'%3ENL%3C/text%3E%3Cpath d='M49 10 L51 16 L57 18 L51 20 L49 26 L47 20 L41 18 L47 16 Z' fill='%23FBF3E2' opacity='0.9'/%3E%3C/svg%3E">
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Google Fonts: Playfair Display & Plus Jakarta Sans -->
@@ -1185,13 +1187,26 @@ Por favor, te pedimos llegar con unos minutitos de anticipación. Si necesitas r
     <!-- Header -->
     <header class="sticky top-0 z-40 glass-card border-b border-blush/80 shadow-sm">
         <div class="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
-            <button type="button" onclick="handleLogoClick()" class="flex items-center gap-3 text-left group">
-                <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-burgundy to-roseDark text-white flex items-center justify-center shadow-glow group-hover:scale-105 transition-transform">
-                    <i class="fa-solid fa-sparkles text-sm"></i>
+            <button type="button" onclick="handleLogoClick()" class="flex items-center gap-3 text-left group focus:outline-none">
+                <div class="relative w-11 h-11 rounded-2xl bg-gradient-to-br from-burgundy via-[#6D3B42] to-roseDark p-[1.5px] shadow-glow group-hover:scale-105 group-hover:rotate-2 transition-all duration-300">
+                    <div class="w-full h-full rounded-[14px] bg-gradient-to-br from-burgundy to-[#5C2F36] flex items-center justify-center relative overflow-hidden">
+                        <div class="absolute inset-0 bg-[radial-gradient(circle_at_25%_20%,rgba(251,243,226,0.28),transparent_55%)]"></div>
+                        <span class="relative font-serif text-[15px] font-bold tracking-tight text-goldLight leading-none">
+                            NL
+                        </span>
+                        <svg class="absolute top-1.5 right-1.5 w-2.5 h-2.5 text-goldLight/90" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <path d="M12 2L14.2 9.8L22 12L14.2 14.2L12 22L9.8 14.2L2 12L9.8 9.8L12 2Z"/>
+                        </svg>
+                    </div>
                 </div>
                 <div>
-                    <h1 class="font-serif text-lg sm:text-xl font-bold text-burgundy tracking-tight leading-none">NL Nails</h1>
-                    <p class="text-[10px] tracking-[0.22em] uppercase text-roseDark font-semibold mt-0.5">Manicurista</p>
+                    <h1 class="font-serif text-lg sm:text-xl font-bold text-burgundy tracking-wide leading-none flex items-center gap-1">
+                        NL <span class="font-normal italic text-roseDark">Nails</span>
+                    </h1>
+                    <div class="flex items-center gap-1.5 mt-1">
+                        <span class="w-3 h-[1px] bg-gold/70"></span>
+                        <p class="text-[9px] tracking-[0.28em] uppercase text-taupe font-semibold leading-none">Manicurista</p>
+                    </div>
                 </div>
             </button>
 
