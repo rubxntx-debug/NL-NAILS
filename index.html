@@ -1,0 +1,1634 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NL Nails | Reserva de Citas</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Playfair Display & Plus Jakarta Sans -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- EmailJS SDK -->
+    <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        serif: ['"Playfair Display"', 'Georgia', 'serif'],
+                        sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif']
+                    },
+                    colors: {
+                        ivory: '#FCF8F6',
+                        blush: '#F3E5E4',
+                        roseDust: '#D8A7A6',
+                        roseDark: '#B57B7B',
+                        burgundy: '#4A252A',
+                        taupe: '#7D6A68',
+                        gold: '#C6A15B',
+                        goldLight: '#FBF3E2'
+                    },
+                    boxShadow: {
+                        card: '0 10px 35px -12px rgba(74, 37, 42, 0.10)',
+                        glow: '0 12px 30px -8px rgba(181, 123, 123, 0.35)'
+                    }
+                }
+            }
+        };
+    </script>
+    <style>
+        body {
+            background-color: #FCF8F6;
+            background-image:
+                radial-gradient(at 0% 0%, rgba(243, 229, 228, 0.85) 0px, transparent 50%),
+                radial-gradient(at 100% 0%, rgba(251, 243, 226, 0.7) 0px, transparent 45%),
+                radial-gradient(at 50% 100%, rgba(216, 167, 166, 0.25) 0px, transparent 55%);
+            background-attachment: fixed;
+            color: #4A252A;
+        }
+        .glass-card {
+            background: rgba(255, 255, 255, 0.88);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(243, 229, 228, 0.9);
+        }
+        .custom-scrollbar::-webkit-scrollbar { width: 5px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #FCF8F6; border-radius: 999px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #D8A7A6; border-radius: 999px; }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(8px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fade-in { animation: fadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+    </style>
+
+    <script>
+        // --- CONFIGURACIÓN DE FIREBASE (NL Nails) ---
+        const FIREBASE_CONFIG = {
+            apiKey: "AIzaSyC1kmqAvvlJLahl5L8dYmNDriu7eHgdrX0",
+            authDomain: "nl-nails.firebaseapp.com",
+            projectId: "nl-nails",
+            storageBucket: "nl-nails.firebasestorage.app",
+            messagingSenderId: "366593231193",
+            appId: "1:366593231193:web:f7c445b98ff9175b45a448",
+            measurementId: "G-6JD3ZNC7F7"
+        };
+
+        let db = null;
+        let firebaseReady = false;
+
+        async function initFirebase() {
+            try {
+                const { initializeApp } = await import("https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js");
+                const { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot } = await import("https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js");
+
+                const app = initializeApp(FIREBASE_CONFIG);
+                db = getFirestore(app);
+                firebaseReady = true;
+
+                // Guardar referencias globales para sincronización
+                window._fb = { collection, doc, setDoc, deleteDoc, onSnapshot };
+
+                // Sincronización en tiempo real de usuarios
+                onSnapshot(collection(db, 'nl_nails_users'), (snapshot) => {
+                    const remoteUsers = [];
+                    snapshot.forEach(d => remoteUsers.push(d.data()));
+                    if (remoteUsers.length > 0) {
+                        users = remoteUsers;
+                        localStorage.setItem(STORAGE_USERS_KEY, JSON.stringify(users));
+                    }
+                }, (err) => console.warn('Error escuchando usuarios en Firebase:', err));
+
+                // Sincronización en tiempo real de citas
+                onSnapshot(collection(db, 'nl_nails_appointments'), (snapshot) => {
+                    const prevCount = appointments.length;
+                    const remoteApts = [];
+                    snapshot.forEach(d => remoteApts.push(d.data()));
+                    remoteApts.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+
+                    appointments = remoteApts;
+                    localStorage.setItem(STORAGE_APTS_KEY, JSON.stringify(appointments));
+                    updateBadge();
+
+                    if (currentUser) {
+                        renderCalendar();
+                        renderAppointments();
+                        if (currentUser.role === 'superusuario') {
+                            renderFinanceView();
+                            // Notificar a la manicurista si entró una cita nueva desde otro dispositivo
+                            if (remoteApts.length > prevCount && prevCount > 0) {
+                                const newest = remoteApts[0];
+                                sendBrowserNotification(
+                                    '🔔 Nueva cita en NL Nails',
+                                    `${newest.clientName} solicitó cita para el ${formatDateHuman(newest.date)} a las ${formatTime12h(newest.time)}.`
+                                );
+                            }
+                        }
+                    }
+                }, (err) => console.warn('Error escuchando citas en Firebase:', err));
+
+                showToast('Conectado a Firebase en tiempo real', 'success');
+            } catch (err) {
+                console.warn('No se pudo conectar a Firebase, usando respaldo local:', err);
+            }
+        }
+
+        // --- CATÁLOGO DE SERVICIOS Y ESTADO GLOBAL ---
+        const STORAGE_USERS_KEY = 'nl_nails_users_v1';
+        const STORAGE_APTS_KEY = 'nl_nails_appointments_v1';
+        const STORAGE_SESSION_KEY = 'nl_nails_session_v1';
+        const STORAGE_EMAILJS_KEY = 'nl_nails_emailjs_v1';
+
+        const EMAILJS_CONFIG = {
+            PUBLIC_KEY: 'TU_PUBLIC_KEY',
+            SERVICE_ID: 'TU_SERVICE_ID',
+            TEMPLATE_ID: 'TU_TEMPLATE_ID'
+        };
+
+        let users = [];
+        let currentUser = null;
+        let appointments = [];
+        const _today = new Date();
+        let calYear = _today.getFullYear();
+        let calMonth = _today.getMonth();
+        let selectedDateISO = getFormattedDateISO(_today);
+        let selectedServiceIds = ['semi-mani'];
+        let statusFilter = 'todas';
+
+        const SERVICES = [
+            { id: 'semi-mani', name: 'Manicura Semipermanente', price: 18, duration: 60 },
+            { id: 'soft-gel', name: 'Uñas Soft Gel (Sencillas)', price: 28, duration: 90 },
+            { id: 'acrilicas', name: 'Acrílicas Esculpidas', price: 35, duration: 120 },
+            { id: 'retiro-nivel', name: 'Retiro + Nivelación', price: 12, duration: 45 },
+            { id: 'pedicura', name: 'Pedicura Completa', price: 22, duration: 60 },
+            { id: 'nail-art', name: 'Nail Art / Diseño Especial', price: 8, duration: 25 }
+        ];
+
+        // --- FUNCIONES AUXILIARES DE FECHA Y HORA ---
+        function getFormattedDateISO(date) {
+            const y = date.getFullYear();
+            const m = String(date.getMonth() + 1).padStart(2, '0');
+            const d = String(date.getDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+        }
+
+        function formatDateHuman(iso) {
+            if (!iso) return '';
+            const [y, m, d] = iso.split('-').map(Number);
+            const date = new Date(y, m - 1, d);
+            return date.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+        }
+
+        function formatTime12h(time24) {
+            if (!time24) return '';
+            const [hStr, mStr] = time24.split(':');
+            let h = parseInt(hStr, 10);
+            const ampm = h >= 12 ? 'PM' : 'AM';
+            h = h % 12;
+            if (h === 0) h = 12;
+            return `${h}:${mStr} ${ampm}`;
+        }
+
+        function loadUsers() {
+            const defaultUsers = [
+                {
+                    id: 'usr-admin-1',
+                    name: 'NL Nails (Admin)',
+                    email: 'admin@nlnails.com',
+                    phone: '',
+                    password: 'admin',
+                    role: 'superusuario'
+                },
+                {
+                    id: 'usr-client-demo',
+                    name: 'Cliente de Prueba',
+                    email: 'cliente@nlnails.com',
+                    phone: '584141234567',
+                    password: '1234',
+                    role: 'sin_rol'
+                }
+            ];
+            try {
+                const stored = localStorage.getItem(STORAGE_USERS_KEY);
+                users = stored ? JSON.parse(stored) : [...defaultUsers];
+                defaultUsers.forEach(def => {
+                    if (!users.some(u => u.email.toLowerCase() === def.email.toLowerCase())) {
+                        users.push(def);
+                    }
+                });
+            } catch (e) {
+                users = [...defaultUsers];
+            }
+        }
+
+        function loadEmailJSConfig() {
+            try {
+                const stored = localStorage.getItem(STORAGE_EMAILJS_KEY);
+                if (stored) {
+                    const parsed = JSON.parse(stored);
+                    EMAILJS_CONFIG.PUBLIC_KEY = parsed.PUBLIC_KEY || EMAILJS_CONFIG.PUBLIC_KEY;
+                    EMAILJS_CONFIG.SERVICE_ID = parsed.SERVICE_ID || EMAILJS_CONFIG.SERVICE_ID;
+                    EMAILJS_CONFIG.TEMPLATE_ID = parsed.TEMPLATE_ID || EMAILJS_CONFIG.TEMPLATE_ID;
+                }
+            } catch (e) {
+                console.warn('Error cargando config de EmailJS:', e);
+            }
+
+            if (isEmailJSConfigured() && window.emailjs) {
+                try {
+                    emailjs.init({ publicKey: EMAILJS_CONFIG.PUBLIC_KEY });
+                } catch (e) {
+                    console.warn('Error inicializando EmailJS:', e);
+                }
+            }
+
+            const pubEl = document.getElementById('cfg-emailjs-public');
+            const srvEl = document.getElementById('cfg-emailjs-service');
+            const tplEl = document.getElementById('cfg-emailjs-template');
+            const badge = document.getElementById('emailjs-status-badge');
+
+            if (pubEl && EMAILJS_CONFIG.PUBLIC_KEY !== 'TU_PUBLIC_KEY') pubEl.value = EMAILJS_CONFIG.PUBLIC_KEY;
+            if (srvEl && EMAILJS_CONFIG.SERVICE_ID !== 'TU_SERVICE_ID') srvEl.value = EMAILJS_CONFIG.SERVICE_ID;
+            if (tplEl && EMAILJS_CONFIG.TEMPLATE_ID !== 'TU_TEMPLATE_ID') tplEl.value = EMAILJS_CONFIG.TEMPLATE_ID;
+
+            if (badge) {
+                if (isEmailJSConfigured()) {
+                    badge.textContent = 'Configurado';
+                    badge.className = 'text-[11px] font-semibold px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 self-start sm:self-auto';
+                } else {
+                    badge.textContent = 'Sin configurar';
+                    badge.className = 'text-[11px] font-semibold px-3 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 self-start sm:self-auto';
+                }
+            }
+        }
+
+        function isEmailJSConfigured() {
+            return (
+                EMAILJS_CONFIG.PUBLIC_KEY && EMAILJS_CONFIG.PUBLIC_KEY !== 'TU_PUBLIC_KEY' &&
+                EMAILJS_CONFIG.SERVICE_ID && EMAILJS_CONFIG.SERVICE_ID !== 'TU_SERVICE_ID' &&
+                EMAILJS_CONFIG.TEMPLATE_ID && EMAILJS_CONFIG.TEMPLATE_ID !== 'TU_TEMPLATE_ID'
+            );
+        }
+
+        function saveEmailJSConfig() {
+            const pub = (document.getElementById('cfg-emailjs-public')?.value || '').trim();
+            const srv = (document.getElementById('cfg-emailjs-service')?.value || '').trim();
+            const tpl = (document.getElementById('cfg-emailjs-template')?.value || '').trim();
+
+            if (!pub || !srv || !tpl) {
+                showToast('Completa los tres campos: Public Key, Service ID y Template ID.', 'warning');
+                return;
+            }
+
+            EMAILJS_CONFIG.PUBLIC_KEY = pub;
+            EMAILJS_CONFIG.SERVICE_ID = srv;
+            EMAILJS_CONFIG.TEMPLATE_ID = tpl;
+            localStorage.setItem(STORAGE_EMAILJS_KEY, JSON.stringify(EMAILJS_CONFIG));
+
+            if (window.emailjs) {
+                emailjs.init({ publicKey: EMAILJS_CONFIG.PUBLIC_KEY });
+            }
+
+            loadEmailJSConfig();
+            showToast('¡Configuración de EmailJS guardada!', 'success');
+        }
+
+        async function sendTestEmail() {
+            if (!isEmailJSConfigured()) {
+                showToast('Primero guarda tus claves de EmailJS.', 'warning');
+                return;
+            }
+            const adminUser = users.find(u => u.role === 'superusuario');
+            const toEmail = (currentUser && currentUser.email) || (adminUser && adminUser.email);
+            if (!toEmail) return;
+
+            try {
+                await emailjs.send(EMAILJS_CONFIG.SERVICE_ID, EMAILJS_CONFIG.TEMPLATE_ID, {
+                    to_email: toEmail,
+                    to_name: (currentUser && currentUser.name) || 'Manicurista',
+                    appointment_status: 'PRUEBA DE NOTIFICACIÓN ✅',
+                    appointment_date: formatDateHuman(getFormattedDateISO(new Date())),
+                    appointment_time: '10:00 AM',
+                    services: 'Manicura Semipermanente (Prueba)',
+                    total_price: '$18',
+                    message: '¡Excelente! Las notificaciones por correo de NL Nails están funcionando correctamente.'
+                });
+                showToast(`Correo de prueba enviado a ${toEmail}`, 'success');
+            } catch (err) {
+                console.error('Error en correo de prueba:', err);
+                showToast('No se pudo enviar el correo de prueba. Verifica tus claves y plantilla.', 'warning');
+            }
+        }
+
+        // --- USUARIOS Y SESIÓN ---
+        function saveUsers() {
+            localStorage.setItem(STORAGE_USERS_KEY, JSON.stringify(users));
+            if (firebaseReady && db && window._fb) {
+                users.forEach(u => {
+                    window._fb.setDoc(window._fb.doc(db, 'nl_nails_users', u.id), u).catch(() => {});
+                });
+            }
+        }
+
+        function checkSession() {
+            try {
+                const stored = localStorage.getItem(STORAGE_SESSION_KEY);
+                if (stored) {
+                    currentUser = JSON.parse(stored);
+                    onUserAuthenticated();
+                } else {
+                    showAuthView();
+                }
+            } catch (e) {
+                showAuthView();
+            }
+        }
+
+        function showAuthView() {
+            document.getElementById('view-auth').classList.remove('hidden');
+            document.getElementById('view-calendar').classList.add('hidden');
+            document.getElementById('view-admin').classList.add('hidden');
+            document.getElementById('view-finance').classList.add('hidden');
+            document.getElementById('header-auth-area').classList.add('hidden');
+        }
+
+        function switchAuthMode(mode) {
+            const loginForm = document.getElementById('form-login');
+            const regForm = document.getElementById('form-register');
+            const loginTab = document.getElementById('auth-tab-login');
+            const regTab = document.getElementById('auth-tab-register');
+
+            if (mode === 'login') {
+                loginForm.classList.remove('hidden');
+                regForm.classList.add('hidden');
+                loginTab.classList.add('bg-burgundy', 'text-white');
+                loginTab.classList.remove('text-taupe');
+                regTab.classList.remove('bg-burgundy', 'text-white');
+                regTab.classList.add('text-taupe');
+            } else {
+                loginForm.classList.add('hidden');
+                regForm.classList.remove('hidden');
+                regTab.classList.add('bg-burgundy', 'text-white');
+                regTab.classList.remove('text-taupe');
+                loginTab.classList.remove('bg-burgundy', 'text-white');
+                loginTab.classList.add('text-taupe');
+            }
+        }
+
+        function handleLogin() {
+            const email = document.getElementById('login-email').value.trim().toLowerCase();
+            const password = document.getElementById('login-password').value;
+
+            const user = users.find(u => u.email.toLowerCase() === email && u.password === password);
+            if (!user) {
+                showToast('Correo o contraseña incorrectos.', 'warning');
+                return;
+            }
+            currentUser = user;
+            localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(currentUser));
+            showToast(`¡Bienvenida, ${user.name}!`, 'success');
+            onUserAuthenticated();
+        }
+
+        function quickLogin(email, password) {
+            document.getElementById('login-email').value = email;
+            document.getElementById('login-password').value = password;
+            handleLogin();
+        }
+
+        function handleRegister() {
+            const name = document.getElementById('reg-name').value.trim();
+            const email = document.getElementById('reg-email').value.trim().toLowerCase();
+            const phone = document.getElementById('reg-phone').value.trim();
+            const password = document.getElementById('reg-password').value;
+
+            if (users.some(u => u.email.toLowerCase() === email)) {
+                showToast('Este correo ya está registrado.', 'warning');
+                return;
+            }
+
+            const newUser = {
+                id: 'usr-' + Date.now(),
+                name,
+                email,
+                phone,
+                password,
+                role: 'sin_rol'
+            };
+            users.push(newUser);
+            saveUsers();
+            currentUser = newUser;
+            localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(currentUser));
+            showToast('Cuenta creada exitosamente.', 'success');
+            onUserAuthenticated();
+        }
+
+        function onUserAuthenticated() {
+            if (!currentUser) return;
+            const isSuper = currentUser.role === 'superusuario';
+
+            document.getElementById('view-auth').classList.add('hidden');
+            document.getElementById('header-auth-area').classList.remove('hidden');
+
+            document.getElementById('user-display-name').textContent = currentUser.name;
+            const roleBadge = document.getElementById('user-role-badge');
+            roleBadge.textContent = isSuper ? 'Manicurista (Admin)' : 'Cliente';
+            roleBadge.className = isSuper
+                ? 'inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full mt-1 bg-goldLight text-burgundy border border-gold/40'
+                : 'inline-block text-[10px] font-medium px-2 py-0.5 rounded-full mt-1 bg-blush text-burgundy';
+
+            const financeTabBtn = document.getElementById('tab-btn-finance');
+            const adminTabLabel = document.getElementById('tab-admin-label');
+            const clientPanel = document.getElementById('client-propose-panel');
+            const adminDayPanel = document.getElementById('admin-day-panel');
+            const calRolePill = document.getElementById('calendar-role-pill');
+            const calSubtitle = document.getElementById('calendar-subtitle');
+            const adminViewTitle = document.getElementById('admin-view-title');
+            const adminViewSubtitle = document.getElementById('admin-view-subtitle');
+
+            if (isSuper) {
+                financeTabBtn.classList.remove('hidden');
+                adminTabLabel.textContent = 'Solicitudes';
+                clientPanel.classList.add('hidden');
+                adminDayPanel.classList.remove('hidden');
+                calRolePill.textContent = 'Vista Manicurista';
+                calSubtitle.textContent = 'Revisa, acepta o cancela las propuestas de tus clientas por día.';
+                adminViewTitle.textContent = 'Gestión de Solicitudes';
+                adminViewSubtitle.textContent = 'Administra todas las propuestas de citas recibidas.';
+                updateNotificationStatusUI();
+                if ('Notification' in window && Notification.permission === 'default') {
+                    requestNotificationPermission(false);
+                }
+            } else {
+                financeTabBtn.classList.add('hidden');
+                adminTabLabel.textContent = 'Mis Citas';
+                clientPanel.classList.remove('hidden');
+                adminDayPanel.classList.add('hidden');
+                calRolePill.textContent = 'Vista Cliente';
+                calSubtitle.textContent = 'Elige un día disponible y propón tu hora ideal (máximo 2 clientas por día).';
+                adminViewTitle.textContent = 'Mis Citas';
+                adminViewSubtitle.textContent = 'Consulta el estado de tus solicitudes enviadas.';
+                renderProposeServices();
+            }
+
+            updateBadge();
+            switchTab('calendar');
+        }
+
+        function logout() {
+            currentUser = null;
+            localStorage.removeItem(STORAGE_SESSION_KEY);
+            showAuthView();
+            showToast('Sesión cerrada.', 'info');
+        }
+
+        function handleLogoClick() {
+            if (currentUser) {
+                switchTab('calendar');
+            } else {
+                showAuthView();
+            }
+        }
+
+        function switchTab(tab) {
+            if (!currentUser) {
+                showAuthView();
+                return;
+            }
+            const isSuper = currentUser.role === 'superusuario';
+            if (tab === 'finance' && !isSuper) {
+                tab = 'calendar';
+            }
+
+            document.getElementById('view-calendar').classList.add('hidden');
+            document.getElementById('view-admin').classList.add('hidden');
+            document.getElementById('view-finance').classList.add('hidden');
+
+            const btnCal = document.getElementById('tab-btn-calendar');
+            const btnAdmin = document.getElementById('tab-btn-admin');
+            const btnFin = document.getElementById('tab-btn-finance');
+            [btnCal, btnAdmin, btnFin].forEach(b => {
+                if (!b) return;
+                b.classList.remove('bg-burgundy', 'text-white', 'shadow-sm');
+                b.classList.add('text-taupe');
+            });
+
+            if (tab === 'calendar') {
+                document.getElementById('view-calendar').classList.remove('hidden');
+                btnCal.classList.add('bg-burgundy', 'text-white', 'shadow-sm');
+                btnCal.classList.remove('text-taupe');
+                renderCalendar();
+            } else if (tab === 'admin') {
+                document.getElementById('view-admin').classList.remove('hidden');
+                btnAdmin.classList.add('bg-burgundy', 'text-white', 'shadow-sm');
+                btnAdmin.classList.remove('text-taupe');
+                renderAppointments();
+            } else if (tab === 'finance' && isSuper) {
+                document.getElementById('view-finance').classList.remove('hidden');
+                btnFin.classList.add('bg-burgundy', 'text-white', 'shadow-sm');
+                btnFin.classList.remove('text-taupe');
+                renderFinanceView();
+                updateNotificationStatusUI();
+            }
+        }
+
+        function loadAppointments() {
+            try {
+                const stored = localStorage.getItem(STORAGE_APTS_KEY);
+                appointments = stored ? JSON.parse(stored) : [];
+            } catch (e) {
+                appointments = [];
+            }
+        }
+
+        function getVisibleAppointments() {
+            if (!currentUser) return [];
+            if (currentUser.role === 'superusuario') return appointments;
+            return appointments.filter(a => a.clientId === currentUser.id);
+        }
+
+        function updateBadge() {
+            const badge = document.getElementById('appointments-badge');
+            if (!badge) return;
+            const visible = getVisibleAppointments();
+            const pendingCount = visible.filter(a => a.status === 'Pendiente').length;
+            if (pendingCount > 0) {
+                badge.textContent = pendingCount;
+                badge.classList.remove('hidden');
+                badge.classList.add('flex');
+            } else {
+                badge.classList.add('hidden');
+                badge.classList.remove('flex');
+            }
+        }
+
+        // --- INICIALIZACIÓN ---
+        window.onload = function() {
+            const yearEl = document.getElementById('current-year');
+            if (yearEl) {
+                yearEl.textContent = new Date().getFullYear();
+            }
+            loadEmailJSConfig();
+            loadUsers();
+            loadAppointments();
+            checkSession();
+            initFirebase();
+        };
+
+        function saveAppointments() {
+            localStorage.setItem(STORAGE_APTS_KEY, JSON.stringify(appointments));
+            updateBadge();
+            if (firebaseReady && db && window._fb) {
+                appointments.forEach(a => {
+                    window._fb.setDoc(window._fb.doc(db, 'nl_nails_appointments', a.id), a).catch(() => {});
+                });
+            }
+        }
+
+        function getActiveAppointmentsForDate(iso) {
+            return appointments.filter(a => a.date === iso && a.status !== 'Cancelada');
+        }
+
+        function updateDayAvailabilityBanner() {
+            const banner = document.getElementById('day-availability-banner');
+            const submitBtn = document.querySelector('#propose-form button[type="submit"]');
+            if (!banner) return;
+
+            const activeApts = getActiveAppointmentsForDate(selectedDateISO);
+            const occupiedTimes = activeApts.map(a => formatTime12h(a.time));
+
+            if (activeApts.length >= 2) {
+                banner.className = 'text-[11px] p-2.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 font-medium';
+                banner.innerHTML = `<i class="fa-solid fa-ban mr-1"></i> Este día ya está completo (máximo 2 clientas por día). Por favor elige otra fecha.`;
+                if (submitBtn) {
+                    submitBtn.disabled = true;
+                    submitBtn.classList.add('opacity-50', 'cursor-not-allowed');
+                }
+            } else {
+                const remaining = 2 - activeApts.length;
+                banner.className = 'text-[11px] p-2.5 rounded-xl border border-blush bg-ivory text-burgundy';
+                banner.innerHTML = `
+                    <i class="fa-regular fa-circle-check text-emerald-600 mr-1"></i>
+                    Cupos disponibles: <strong>${remaining} de 2</strong>.
+                    ${occupiedTimes.length > 0 ? `<br><span class="text-taupe">Hora ocupada: <strong>${occupiedTimes.join(', ')}</strong></span>` : ''}
+                `;
+                if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+                }
+            }
+        }
+
+        function selectCalendarDay(iso) {
+            selectedDateISO = iso;
+            renderCalendar();
+        }
+
+        // --- PANEL CLIENTE: PROPONER CITA ---
+        function renderProposeServices() {
+            const list = document.getElementById('propose-services-list');
+            list.innerHTML = SERVICES.map(s => {
+                const checked = selectedServiceIds.includes(s.id);
+                return `
+                    <label class="flex items-center justify-between p-2.5 rounded-xl border border-blush bg-ivory/60 cursor-pointer hover:border-roseDust transition-all">
+                        <div class="flex items-center gap-2.5">
+                            <input type="checkbox" value="${s.id}" ${checked ? 'checked' : ''} onchange="toggleProposeService('${s.id}')" class="accent-burgundy w-4 h-4">
+                            <div>
+                                <p class="text-xs font-medium text-burgundy">${s.name}</p>
+                                <p class="text-[10px] text-taupe">${s.duration} min</p>
+                            </div>
+                        </div>
+                        <span class="text-xs font-semibold text-burgundy">$${s.price}</span>
+                    </label>
+                `;
+            }).join('');
+            updateProposeTotal();
+        }
+
+        function toggleProposeService(id) {
+            const idx = selectedServiceIds.indexOf(id);
+            if (idx > -1) selectedServiceIds.splice(idx, 1);
+            else selectedServiceIds.push(id);
+            updateProposeTotal();
+        }
+
+        function updateProposeTotal() {
+            const chosen = SERVICES.filter(s => selectedServiceIds.includes(s.id));
+            const total = chosen.reduce((sum, s) => sum + s.price, 0);
+            const dur = chosen.reduce((sum, s) => sum + s.duration, 0);
+            document.getElementById('propose-total').textContent = `$${total}`;
+            document.getElementById('propose-duration').textContent = dur;
+        }
+
+        function submitProposal() {
+            if (!selectedDateISO) {
+                showToast('Selecciona un día en el calendario.', 'warning');
+                return;
+            }
+            const todayISO = getFormattedDateISO(new Date());
+            if (selectedDateISO < todayISO) {
+                showToast('No puedes agendar citas en días anteriores a hoy.', 'warning');
+                return;
+            }
+            const timeVal = document.getElementById('propose-time').value;
+            if (!timeVal) {
+                showToast('Propón una hora para tu cita.', 'warning');
+                return;
+            }
+
+            const activeApts = getActiveAppointmentsForDate(selectedDateISO);
+            if (activeApts.length >= 2) {
+                showToast('Este día ya alcanzó el máximo de 2 clientas.', 'warning');
+                return;
+            }
+
+            if (activeApts.some(a => a.time === timeVal)) {
+                showToast(`La hora ${formatTime12h(timeVal)} ya está ocupada. Elige otra hora.`, 'warning');
+                return;
+            }
+
+            const chosen = SERVICES.filter(s => selectedServiceIds.includes(s.id));
+            if (chosen.length === 0) {
+                showToast('Selecciona al menos un servicio.', 'warning');
+                return;
+            }
+
+            const notes = document.getElementById('propose-notes').value.trim();
+            const newApt = {
+                id: 'APT-' + Math.floor(1000 + Math.random() * 9000),
+                clientId: currentUser.id,
+                clientName: currentUser.name,
+                clientEmail: currentUser.email,
+                clientPhone: currentUser.phone || 'No registrado',
+                notes,
+                services: chosen,
+                date: selectedDateISO,
+                time: timeVal,
+                totalPrice: chosen.reduce((s, x) => s + x.price, 0),
+                totalDuration: chosen.reduce((s, x) => s + x.duration, 0),
+                status: 'Pendiente',
+                createdAt: new Date().toISOString()
+            };
+
+            appointments.unshift(newApt);
+            saveAppointments();
+            document.getElementById('propose-notes').value = '';
+            renderCalendar();
+            showToast('¡Propuesta enviada! La manicurista la revisará pronto.', 'success');
+
+            notifyManicuristByEmail(newApt);
+            sendBrowserNotification(
+                '🔔 Nueva cita en NL Nails',
+                `${newApt.clientName} solicitó cita para el ${formatDateHuman(newApt.date)} a las ${formatTime12h(newApt.time)} ($${newApt.totalPrice}). Toca para aceptar o cancelar.`
+            );
+        }
+
+        // --- PANEL MANICURISTA: CITAS DEL DÍA ---
+        function renderAdminDayPanel() {
+            const container = document.getElementById('admin-day-appointments');
+            const countEl = document.getElementById('admin-day-count');
+            if (!container || !countEl) return;
+
+            const dayApts = appointments.filter(a => a.date === selectedDateISO);
+            countEl.textContent = `${dayApts.length} ${dayApts.length === 1 ? 'cita' : 'citas'}`;
+
+            if (dayApts.length === 0) {
+                container.innerHTML = `<p class="text-xs text-taupe text-center py-6">No hay solicitudes para este día.</p>`;
+                return;
+            }
+
+            container.innerHTML = dayApts.map(apt => {
+                let badgeClass = 'bg-amber-50 text-amber-700 border-amber-200';
+                if (apt.status === 'Aceptada') badgeClass = 'bg-emerald-50 text-emerald-700 border-emerald-200';
+                if (apt.status === 'Cancelada') badgeClass = 'bg-rose-50 text-rose-700 border-rose-200';
+
+                return `
+                    <div class="p-3.5 rounded-2xl bg-ivory/70 border border-blush space-y-2">
+                        <div class="flex items-start justify-between gap-2">
+                            <div>
+                                <p class="text-xs font-semibold text-burgundy">${apt.clientName}</p>
+                                <p class="text-[11px] text-taupe">${formatTime12h(apt.time)} • $${apt.totalPrice}</p>
+                            </div>
+                            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full border ${badgeClass}">${apt.status}</span>
+                        </div>
+                        <p class="text-[11px] text-taupe">${apt.services.map(s => s.name).join(', ')}</p>
+                        <div class="flex items-center gap-2 pt-1">
+                            ${apt.status !== 'Aceptada' ? `
+                                <button onclick="updateAppointmentStatus('${apt.id}', 'Aceptada')" class="flex-1 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium transition-colors">
+                                    <i class="fa-solid fa-check mr-1"></i> Aceptar
+                                </button>
+                            ` : ''}
+                            ${apt.status !== 'Cancelada' ? `
+                                <button onclick="updateAppointmentStatus('${apt.id}', 'Cancelada')" class="flex-1 py-1.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-medium transition-colors">
+                                    Cancelar
+                                </button>
+                            ` : ''}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // --- VISTA SOLICITUDES / MIS CITAS ---
+        function filterAppointments(status, btnEl) {
+            statusFilter = status;
+            document.querySelectorAll('.status-filter').forEach(btn => {
+                btn.classList.remove('bg-burgundy', 'text-white', 'active');
+                btn.classList.add('bg-white', 'border', 'border-blush', 'text-taupe');
+            });
+            if (btnEl) {
+                btnEl.classList.remove('bg-white', 'border', 'border-blush', 'text-taupe');
+                btnEl.classList.add('bg-burgundy', 'text-white', 'active');
+            }
+            renderAppointments();
+        }
+
+        function renderAppointments() {
+            const container = document.getElementById('appointments-list');
+            const searchQuery = (document.getElementById('search-appointments')?.value || '').toLowerCase();
+            const visible = getVisibleAppointments();
+            const isSuper = currentUser && currentUser.role === 'superusuario';
+
+            document.getElementById('stat-total').textContent = visible.length;
+            document.getElementById('stat-pending').textContent = visible.filter(a => a.status === 'Pendiente').length;
+            document.getElementById('stat-confirmed').textContent = visible.filter(a => a.status === 'Aceptada').length;
+            document.getElementById('stat-revenue').textContent = `$${visible.filter(a => a.status !== 'Cancelada').reduce((s, a) => s + a.totalPrice, 0)}`;
+
+            const filtered = visible.filter(apt => {
+                const matchesStatus = statusFilter === 'todas' || apt.status === statusFilter;
+                const servicesStr = apt.services.map(s => s.name).join(' ').toLowerCase();
+                const matchesSearch = !searchQuery ||
+                    apt.clientName.toLowerCase().includes(searchQuery) ||
+                    apt.id.toLowerCase().includes(searchQuery) ||
+                    servicesStr.includes(searchQuery);
+                return matchesStatus && matchesSearch;
+            });
+
+            if (filtered.length === 0) {
+                container.innerHTML = `
+                    <div class="col-span-full bg-white rounded-3xl p-10 text-center border border-dashed border-roseDust/60">
+                        <div class="w-14 h-14 rounded-full bg-ivory text-roseDust mx-auto flex items-center justify-center text-xl mb-3">
+                            <i class="fa-regular fa-calendar-xmark"></i>
+                        </div>
+                        <h4 class="font-serif text-lg text-burgundy font-medium">No hay citas para mostrar</h4>
+                        <p class="text-xs text-taupe mt-1">Prueba cambiando los filtros o ve al calendario.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            container.innerHTML = filtered.map(apt => {
+                let badgeClass = 'bg-amber-50 text-amber-700 border-amber-200';
+                if (apt.status === 'Aceptada') badgeClass = 'bg-emerald-50 text-emerald-700 border-emerald-200';
+                if (apt.status === 'Cancelada') badgeClass = 'bg-rose-50 text-rose-700 border-rose-200';
+
+                const servicesBadges = apt.services.map(s => `<span class="text-[11px] bg-ivory text-burgundy border border-blush px-2.5 py-0.5 rounded-full">${s.name}</span>`).join('');
+
+                return `
+                    <div class="bg-white rounded-2xl p-5 border border-blush shadow-card flex flex-col justify-between gap-4">
+                        <div>
+                            <div class="flex items-start justify-between gap-2 mb-3">
+                                <div>
+                                    <span class="text-[10px] font-bold tracking-wider uppercase text-taupe">${apt.id}</span>
+                                    <h4 class="font-serif text-lg text-burgundy font-semibold leading-tight">${apt.clientName}</h4>
+                                    <p class="text-xs text-taupe flex items-center gap-1.5 mt-0.5">
+                                        <i class="fa-brands fa-whatsapp text-emerald-600"></i> ${apt.clientPhone}
+                                    </p>
+                                </div>
+                                <span class="text-[11px] font-semibold px-3 py-1 rounded-full border ${badgeClass}">
+                                    ${apt.status}
+                                </span>
+                            </div>
+
+                            <div class="bg-ivory/70 rounded-xl p-3 text-xs mb-3 border border-blush/50">
+                                <span class="text-[10px] text-taupe uppercase block">Día y Hora Propuesta</span>
+                                <span class="font-semibold text-burgundy">${formatDateHuman(apt.date)} • ${formatTime12h(apt.time)}</span>
+                            </div>
+
+                            <div class="flex flex-wrap gap-1.5 mb-2">${servicesBadges}</div>
+                            ${apt.notes ? `<p class="text-[11px] text-taupe italic bg-blush/25 px-3 py-1.5 rounded-lg mt-2">"${apt.notes}"</p>` : ''}
+                        </div>
+
+                        <div class="flex items-center justify-between pt-3 border-t border-blush/70">
+                            <div>
+                                <span class="text-[10px] text-taupe uppercase block">Total</span>
+                                <span class="font-serif text-xl font-bold text-burgundy">$${apt.totalPrice} <span class="text-[10px] font-sans font-normal text-taupe">(${apt.totalDuration} min)</span></span>
+                            </div>
+                            <div class="flex items-center gap-1.5">
+                                ${isSuper && apt.status !== 'Aceptada' ? `
+                                    <button onclick="updateAppointmentStatus('${apt.id}', 'Aceptada')" class="px-3 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium transition-colors">
+                                        <i class="fa-solid fa-check mr-1"></i> Aceptar
+                                    </button>
+                                ` : ''}
+                                ${apt.status !== 'Cancelada' ? `
+                                    <button onclick="updateAppointmentStatus('${apt.id}', 'Cancelada')" class="px-3 py-1.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-medium transition-colors">
+                                        Cancelar
+                                    </button>
+                                ` : ''}
+                                ${isSuper ? `
+                                    <button onclick="deleteAppointment('${apt.id}')" class="w-8 h-8 rounded-full bg-ivory hover:bg-rose-100 text-taupe hover:text-rose-600 flex items-center justify-center transition-colors text-xs" title="Eliminar registro">
+                                        <i class="fa-regular fa-trash-can"></i>
+                                    </button>
+                                ` : ''}
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function updateAppointmentStatus(id, newStatus) {
+            const apt = appointments.find(a => a.id === id);
+            if (!apt) return;
+            apt.status = newStatus;
+            saveAppointments();
+            renderCalendar();
+            renderAppointments();
+            showToast(`Cita ${id} marcada como ${newStatus}.`, newStatus === 'Cancelada' ? 'warning' : 'success');
+
+            if (newStatus === 'Aceptada') {
+                const clientUser = users.find(u => u.id === apt.clientId);
+                const rawPhone = (clientUser && clientUser.phone) ? clientUser.phone : (apt.clientPhone || '');
+                const cleanPhone = rawPhone.replace(/\D/g, '');
+                const servicesList = apt.services.map(s => `• ${s.name}`).join('\n');
+                const message = `✨ *¡Hola ${apt.clientName}! Su cita ha sido agendada exitosamente* ✨
+
+Te confirmamos los detalles de tu reserva en *NL Nails*:
+📅 *Día:* ${formatDateHuman(apt.date)}
+⏰ *Hora:* ${formatTime12h(apt.time)}
+💅 *Servicios:*
+${servicesList}
+💰 *Total estimado:* $${apt.totalPrice} (${apt.totalDuration} min)
+
+Por favor, te pedimos llegar con unos minutitos de anticipación. Si necesitas reprogramar, avísanos con tiempo.
+
+¡Nos emociona recibirte! 💖`;
+
+                const encodedMsg = encodeURIComponent(message);
+                const whatsappUrl = cleanPhone
+                    ? `https://wa.me/${cleanPhone}?text=${encodedMsg}`
+                    : `https://wa.me/?text=${encodedMsg}`;
+
+                window.lastAcceptedSummary = message;
+
+                const modalDetails = document.getElementById('modal-booking-details');
+                if (modalDetails) {
+                    modalDetails.innerHTML = `
+                        <div class="flex justify-between"><span class="text-taupe">Cliente:</span><span class="font-semibold text-burgundy">${apt.clientName}</span></div>
+                        <div class="flex justify-between"><span class="text-taupe">WhatsApp:</span><span class="font-semibold text-burgundy">${rawPhone || 'No registrado'}</span></div>
+                        <div class="flex justify-between"><span class="text-taupe">Día:</span><span class="font-semibold text-burgundy">${formatDateHuman(apt.date)}</span></div>
+                        <div class="flex justify-between"><span class="text-taupe">Hora:</span><span class="font-semibold text-burgundy">${formatTime12h(apt.time)}</span></div>
+                        <div class="flex justify-between"><span class="text-taupe">Total:</span><span class="font-semibold text-emerald-700">$${apt.totalPrice} (${apt.totalDuration} min)</span></div>
+                    `;
+                }
+
+                const waLink = document.getElementById('modal-whatsapp-link');
+                if (waLink) {
+                    waLink.href = whatsappUrl;
+                    const span = waLink.querySelector('span');
+                    if (span) span.textContent = 'Enviar confirmación por WhatsApp';
+                }
+
+                const modal = document.getElementById('confirmation-modal');
+                if (modal) {
+                    modal.classList.remove('hidden');
+                    modal.classList.add('flex');
+                }
+
+                try {
+                    window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+                } catch (err) {
+                    console.warn('No se pudo abrir WhatsApp automáticamente:', err);
+                }
+            } else if (newStatus === 'Cancelada') {
+                sendEmailNotification(apt, newStatus);
+            }
+        }
+
+        function closeModal() {
+            const modal = document.getElementById('confirmation-modal');
+            if (modal) {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }
+        }
+
+        function closeModalAndViewAdmin() {
+            closeModal();
+            switchTab('admin');
+        }
+
+        function copyBookingSummary() {
+            const text = window.lastAcceptedSummary || '';
+            if (!text) return;
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            document.body.appendChild(textarea);
+            textarea.select();
+            try {
+                document.execCommand('copy');
+                showToast('Resumen copiado al portapapeles.', 'success');
+            } catch (e) {
+                showToast('No se pudo copiar el resumen.', 'warning');
+            }
+            document.body.removeChild(textarea);
+        }
+
+        async function sendEmailNotification(apt, status) {
+            const user = users.find(u => u.id === apt.clientId);
+            const toEmail = apt.clientEmail || (user ? user.email : null);
+            if (!toEmail) return;
+            if (!isEmailJSConfigured() || !window.emailjs) return;
+
+            try {
+                const statusText = status === 'Aceptada' ? 'CONFIRMADA ✅' : 'CANCELADA ❌';
+                const message = status === 'Aceptada'
+                    ? `¡Hola ${apt.clientName}! Tu cita en NL Nails ha sido agendada para el ${formatDateHuman(apt.date)} a las ${formatTime12h(apt.time)}.`
+                    : `Hola ${apt.clientName}, te informamos que tu propuesta de cita para el ${formatDateHuman(apt.date)} a las ${formatTime12h(apt.time)} fue cancelada.`;
+
+                await emailjs.send(EMAILJS_CONFIG.SERVICE_ID, EMAILJS_CONFIG.TEMPLATE_ID, {
+                    to_email: toEmail,
+                    to_name: apt.clientName,
+                    appointment_status: statusText,
+                    appointment_date: formatDateHuman(apt.date),
+                    appointment_time: formatTime12h(apt.time),
+                    services: apt.services.map(s => s.name).join(', '),
+                    total_price: `$${apt.totalPrice}`,
+                    message: message
+                });
+
+                showToast(`Correo enviado a ${toEmail}`, 'success');
+            } catch (error) {
+                console.error('Error enviando correo:', error);
+            }
+        }
+
+        async function notifyManicuristByEmail(apt) {
+            const adminUser = users.find(u => u.role === 'superusuario');
+            const toEmail = adminUser ? adminUser.email : null;
+            if (!toEmail || !isEmailJSConfigured() || !window.emailjs) return;
+
+            try {
+                const message = `¡Hola ${adminUser.name}! Tienes una nueva solicitud de cita de ${apt.clientName} (${apt.clientPhone}) para el ${formatDateHuman(apt.date)} a las ${formatTime12h(apt.time)}.`;
+                await emailjs.send(EMAILJS_CONFIG.SERVICE_ID, EMAILJS_CONFIG.TEMPLATE_ID, {
+                    to_email: toEmail,
+                    to_name: adminUser.name,
+                    appointment_status: 'NUEVA SOLICITUD 🔔',
+                    appointment_date: formatDateHuman(apt.date),
+                    appointment_time: formatTime12h(apt.time),
+                    services: apt.services.map(s => s.name).join(', '),
+                    total_price: `$${apt.totalPrice}`,
+                    message: message
+                });
+            } catch (error) {
+                console.error('Error notificando a la manicurista por correo:', error);
+            }
+        }
+
+        function deleteAppointment(id) {
+            appointments = appointments.filter(a => a.id !== id);
+            saveAppointments();
+            if (firebaseReady && db && window._fb) {
+                window._fb.deleteDoc(window._fb.doc(db, 'nl_nails_appointments', id)).catch(() => {});
+            }
+            renderCalendar();
+            renderAppointments();
+            showToast('Registro de cita eliminado.', 'info');
+        }
+
+        // --- VISTA FINANZAS ---
+        function renderFinanceView() {
+            const accepted = appointments.filter(a => a.status === 'Aceptada');
+            const now = new Date();
+            const startOfWeek = new Date(now);
+            const day = (now.getDay() + 6) % 7;
+            startOfWeek.setDate(now.getDate() - day);
+            startOfWeek.setHours(0, 0, 0, 0);
+
+            const endOfWeek = new Date(startOfWeek);
+            endOfWeek.setDate(startOfWeek.getDate() + 6);
+            endOfWeek.setHours(23, 59, 59, 999);
+
+            const curMonth = now.getMonth();
+            const curYear = now.getFullYear();
+
+            const weekApts = accepted.filter(a => {
+                const [y, m, d] = a.date.split('-').map(Number);
+                const dt = new Date(y, m - 1, d);
+                return dt >= startOfWeek && dt <= endOfWeek;
+            });
+
+            const monthApts = accepted.filter(a => {
+                const [y, m] = a.date.split('-').map(Number);
+                return y === curYear && (m - 1) === curMonth;
+            });
+
+            const weekTotal = weekApts.reduce((s, a) => s + a.totalPrice, 0);
+            const monthTotal = monthApts.reduce((s, a) => s + a.totalPrice, 0);
+            const allTotal = accepted.reduce((s, a) => s + a.totalPrice, 0);
+
+            document.getElementById('fin-week-total').textContent = `$${weekTotal}`;
+            document.getElementById('fin-week-count').textContent = `${weekApts.length} ${weekApts.length === 1 ? 'cita aceptada' : 'citas aceptadas'}`;
+            document.getElementById('fin-month-total').textContent = `$${monthTotal}`;
+            document.getElementById('fin-month-count').textContent = `${monthApts.length} ${monthApts.length === 1 ? 'cita aceptada' : 'citas aceptadas'}`;
+            document.getElementById('fin-all-total').textContent = `$${allTotal}`;
+            document.getElementById('fin-all-count').textContent = `${accepted.length} ${accepted.length === 1 ? 'cita aceptada' : 'citas aceptadas'}`;
+            document.getElementById('fin-month-name').textContent = now.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
+
+            const list = document.getElementById('fin-details-list');
+            if (monthApts.length === 0) {
+                list.innerHTML = `<p class="text-xs text-taupe text-center py-6">Aún no hay citas aceptadas este mes.</p>`;
+            } else {
+                list.innerHTML = monthApts.map(a => `
+                    <div class="flex items-center justify-between p-3.5 rounded-2xl bg-ivory/70 border border-blush">
+                        <div>
+                            <p class="text-xs font-semibold text-burgundy">${a.clientName}</p>
+                            <p class="text-[11px] text-taupe">${formatDateHuman(a.date)} • ${formatTime12h(a.time)}</p>
+                        </div>
+                        <span class="font-serif text-lg font-bold text-emerald-700">$${a.totalPrice}</span>
+                    </div>
+                `).join('');
+            }
+        }
+
+        // --- NOTIFICACIONES TOAST ---
+        function showToast(message, type = 'success') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+
+            let icon = '<i class="fa-solid fa-circle-check text-emerald-500"></i>';
+            let borderColor = 'border-emerald-200';
+            if (type === 'warning') {
+                icon = '<i class="fa-solid fa-circle-exclamation text-amber-500"></i>';
+                borderColor = 'border-amber-200';
+            } else if (type === 'info') {
+                icon = '<i class="fa-solid fa-circle-info text-roseDark"></i>';
+                borderColor = 'border-blush';
+            }
+
+            toast.className = `pointer-events-auto bg-white border ${borderColor} shadow-lg rounded-2xl px-4 py-3 flex items-center gap-3 text-xs font-medium text-burgundy animate-fade-in`;
+            toast.innerHTML = `${icon}<span>${message}</span>`;
+
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateY(-6px)';
+                toast.style.transition = 'all 0.3s ease';
+                setTimeout(() => toast.remove(), 300);
+            }, 3200);
+        }
+
+        // --- NOTIFICACIONES NATIVAS DEL NAVEGADOR ---
+        function updateNotificationStatusUI() {
+            const badge = document.getElementById('browser-notif-status');
+            if (!badge) return;
+            if (!('Notification' in window)) {
+                badge.textContent = 'No compatible';
+                badge.className = 'text-[11px] font-semibold px-3 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200';
+                return;
+            }
+            if (Notification.permission === 'granted') {
+                badge.textContent = 'Activadas';
+                badge.className = 'text-[11px] font-semibold px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200';
+            } else if (Notification.permission === 'denied') {
+                badge.textContent = 'Bloqueadas';
+                badge.className = 'text-[11px] font-semibold px-3 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200';
+            } else {
+                badge.textContent = 'Sin permiso';
+                badge.className = 'text-[11px] font-semibold px-3 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200';
+            }
+        }
+
+        function requestNotificationPermission(showFeedback = true) {
+            if (!('Notification' in window)) {
+                if (showFeedback) showToast('Tu navegador no soporta notificaciones.', 'warning');
+                return;
+            }
+            Notification.requestPermission().then(permission => {
+                updateNotificationStatusUI();
+                if (permission === 'granted') {
+                    if (showFeedback) showToast('¡Notificaciones del navegador activadas!', 'success');
+                    sendBrowserNotification('NL Nails', 'Las alertas de nuevas citas están activas.');
+                } else if (permission === 'denied' && showFeedback) {
+                    showToast('Permiso denegado. Puedes activarlo en la configuración del navegador.', 'warning');
+                }
+            }).catch(() => {});
+        }
+
+        function sendBrowserNotification(title, body) {
+            if (!('Notification' in window) || Notification.permission !== 'granted') return;
+            try {
+                const notif = new Notification(title, { body });
+                notif.onclick = function() {
+                    window.focus();
+                    if (currentUser && currentUser.role === 'superusuario') {
+                        switchTab('admin');
+                    }
+                    notif.close();
+                };
+            } catch (e) {
+                console.warn('No se pudo mostrar la notificación del navegador:', e);
+            }
+        }
+    </script>
+</head>
+<body class="font-sans antialiased min-h-screen flex flex-col">
+
+    <!-- Contenedor de Toasts -->
+    <div id="toast-container" class="fixed top-4 right-4 z-[60] flex flex-col gap-2 max-w-xs w-full pointer-events-none px-2"></div>
+
+    <!-- Header -->
+    <header class="sticky top-0 z-40 glass-card border-b border-blush/80 shadow-sm">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+            <button type="button" onclick="handleLogoClick()" class="flex items-center gap-3 text-left group">
+                <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-burgundy to-roseDark text-white flex items-center justify-center shadow-glow group-hover:scale-105 transition-transform">
+                    <i class="fa-solid fa-sparkles text-sm"></i>
+                </div>
+                <div>
+                    <h1 class="font-serif text-lg sm:text-xl font-bold text-burgundy tracking-tight leading-none">NL Nails</h1>
+                    <p class="text-[10px] tracking-[0.22em] uppercase text-roseDark font-semibold mt-0.5">Manicurista</p>
+                </div>
+            </button>
+
+            <div id="header-auth-area" class="hidden flex items-center gap-2 sm:gap-4">
+                <!-- Navegación -->
+                <nav class="flex items-center bg-ivory p-1 rounded-full border border-blush">
+                    <button id="tab-btn-calendar" onclick="switchTab('calendar')" class="px-3 sm:px-4 py-1.5 rounded-full text-xs font-medium bg-burgundy text-white shadow-sm transition-all">
+                        <i class="fa-regular fa-calendar mr-1"></i>
+                        <span class="hidden sm:inline">Calendario</span>
+                    </button>
+                    <button id="tab-btn-admin" onclick="switchTab('admin')" class="relative px-3 sm:px-4 py-1.5 rounded-full text-xs font-medium text-taupe hover:text-burgundy transition-all flex items-center gap-1">
+                        <i class="fa-regular fa-clipboard"></i>
+                        <span id="tab-admin-label" class="hidden sm:inline">Solicitudes</span>
+                        <span id="appointments-badge" class="hidden absolute -top-1 -right-1 w-4 h-4 rounded-full bg-roseDark text-white text-[9px] font-bold items-center justify-center">0</span>
+                    </button>
+                    <button id="tab-btn-finance" onclick="switchTab('finance')" class="hidden px-3 sm:px-4 py-1.5 rounded-full text-xs font-medium text-taupe hover:text-burgundy transition-all">
+                        <i class="fa-solid fa-chart-line mr-1"></i>
+                        <span class="hidden sm:inline">Finanzas</span>
+                    </button>
+                </nav>
+
+                <!-- Usuario -->
+                <div class="hidden md:block text-right leading-tight">
+                    <p id="user-display-name" class="text-xs font-semibold text-burgundy truncate max-w-[140px]">Usuario</p>
+                    <span id="user-role-badge" class="inline-block text-[10px] font-medium px-2 py-0.5 rounded-full mt-1 bg-blush text-burgundy">Cliente</span>
+                </div>
+                <button onclick="logout()" title="Cerrar sesión" class="w-9 h-9 rounded-full bg-ivory hover:bg-blush text-burgundy flex items-center justify-center border border-blush transition-colors">
+                    <i class="fa-solid fa-arrow-right-from-bracket text-xs"></i>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Contenido Principal -->
+    <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+
+        <!-- 1. VISTA DE AUTENTICACIÓN -->
+        <section id="view-auth" class="max-w-md mx-auto py-6 sm:py-10 animate-fade-in">
+            <div class="glass-card rounded-[2rem] p-7 sm:p-9 shadow-card relative overflow-hidden">
+                <div class="absolute -top-12 -right-12 w-32 h-32 rounded-full bg-blush/60 blur-2xl pointer-events-none"></div>
+                <div class="absolute -bottom-12 -left-12 w-32 h-32 rounded-full bg-goldLight/80 blur-2xl pointer-events-none"></div>
+                <div class="relative text-center mb-7">
+                    <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-burgundy to-roseDark text-white mx-auto flex items-center justify-center text-2xl mb-4 shadow-glow">
+                        <i class="fa-solid fa-hand-sparkles"></i>
+                    </div>
+                    <h2 class="font-serif text-3xl font-bold text-burgundy tracking-tight">Bienvenida a NL Nails</h2>
+                    <p class="text-xs text-taupe mt-1.5 leading-relaxed">Agenda tu cita de manicura en segundos y recibe confirmación directa por WhatsApp.</p>
+                </div>
+
+                <!-- Switch Login / Registro -->
+                <div class="grid grid-cols-2 bg-ivory p-1 rounded-full border border-blush mb-6">
+                    <button id="auth-tab-login" type="button" onclick="switchAuthMode('login')" class="py-2 rounded-full text-xs font-semibold bg-burgundy text-white transition-all">
+                        Iniciar Sesión
+                    </button>
+                    <button id="auth-tab-register" type="button" onclick="switchAuthMode('register')" class="py-2 rounded-full text-xs font-semibold text-taupe transition-all">
+                        Registrarse
+                    </button>
+                </div>
+
+                <!-- Formulario Login -->
+                <form id="form-login" onsubmit="event.preventDefault(); handleLogin();" class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-medium text-burgundy mb-1">Correo electrónico</label>
+                        <input id="login-email" type="email" required placeholder="tu@correo.com" class="w-full px-4 py-2.5 rounded-xl bg-ivory border border-blush text-sm focus:outline-none focus:border-roseDark">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-burgundy mb-1">Contraseña</label>
+                        <input id="login-password" type="password" required placeholder="••••••••" class="w-full px-4 py-2.5 rounded-xl bg-ivory border border-blush text-sm focus:outline-none focus:border-roseDark">
+                    </div>
+                    <button type="submit" class="w-full py-3 rounded-full bg-gradient-to-r from-burgundy to-roseDark hover:opacity-95 text-white text-sm font-semibold shadow-glow transition-all active:scale-[0.98]">
+                        Entrar
+                    </button>
+                </form>
+
+                <!-- Formulario Registro -->
+                <form id="form-register" onsubmit="event.preventDefault(); handleRegister();" class="hidden space-y-4">
+                    <div>
+                        <label class="block text-xs font-medium text-burgundy mb-1">Nombre completo</label>
+                        <input id="reg-name" type="text" required placeholder="Ej. María Pérez" class="w-full px-4 py-2.5 rounded-xl bg-ivory border border-blush text-sm focus:outline-none focus:border-roseDark">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-burgundy mb-1">Correo electrónico</label>
+                        <input id="reg-email" type="email" required placeholder="tu@correo.com" class="w-full px-4 py-2.5 rounded-xl bg-ivory border border-blush text-sm focus:outline-none focus:border-roseDark">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-burgundy mb-1">Número de WhatsApp</label>
+                        <input id="reg-phone" type="tel" required placeholder="Ej. 584141234567" class="w-full px-4 py-2.5 rounded-xl bg-ivory border border-blush text-sm focus:outline-none focus:border-roseDark">
+                        <p class="text-[10px] text-taupe mt-1">Incluye código de país para recibir tu confirmación directa.</p>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-burgundy mb-1">Contraseña</label>
+                        <input id="reg-password" type="password" required minlength="4" placeholder="Mínimo 4 caracteres" class="w-full px-4 py-2.5 rounded-xl bg-ivory border border-blush text-sm focus:outline-none focus:border-roseDark">
+                    </div>
+                    <button type="submit" class="w-full py-3 rounded-full bg-gradient-to-r from-burgundy to-roseDark hover:opacity-95 text-white text-sm font-semibold shadow-glow transition-all active:scale-[0.98]">
+                        Crear cuenta
+                    </button>
+                </form>
+            </div>
+        </section>
+
+        <!-- 2. VISTA CALENDARIO -->
+        <section id="view-calendar" class="hidden space-y-6 animate-fade-in">
+            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+                <div>
+                    <span id="calendar-role-pill" class="inline-block text-[10px] font-semibold uppercase tracking-[0.18em] px-3 py-1 rounded-full bg-white/80 border border-blush text-roseDark mb-1.5 shadow-sm">Vista Cliente</span>
+                    <h2 class="font-serif text-3xl font-bold text-burgundy tracking-tight">Calendario de Citas</h2>
+                    <p id="calendar-subtitle" class="text-xs text-taupe mt-0.5">Elige un día disponible y propón tu hora ideal (máximo 2 clientas por día).</p>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                <!-- Calendario Mensual -->
+                <div class="lg:col-span-7 glass-card rounded-[2rem] p-5 sm:p-7 shadow-card">
+                    <div class="flex items-center justify-between mb-5">
+                        <h3 id="calendar-month-label" class="font-serif text-xl font-semibold text-burgundy capitalize">Diciembre 2026</h3>
+                        <div class="flex items-center gap-2">
+                            <button type="button" onclick="changeMonth(-1)" class="w-9 h-9 rounded-full bg-ivory hover:bg-blush text-burgundy flex items-center justify-center border border-blush transition-colors">
+                                <i class="fa-solid fa-chevron-left text-xs"></i>
+                            </button>
+                            <button type="button" onclick="changeMonth(1)" class="w-9 h-9 rounded-full bg-ivory hover:bg-blush text-burgundy flex items-center justify-center border border-blush transition-colors">
+                                <i class="fa-solid fa-chevron-right text-xs"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-7 gap-1.5 text-center text-[11px] font-semibold text-taupe mb-2">
+                        <div>Lun</div><div>Mar</div><div>Mié</div><div>Jue</div><div>Vie</div><div>Sáb</div><div>Dom</div>
+                    </div>
+                    <div id="calendar-grid" class="grid grid-cols-7 gap-1.5 sm:gap-2"></div>
+
+                    <div class="flex flex-wrap items-center gap-4 mt-5 pt-4 border-t border-blush text-[11px] text-taupe">
+                        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span> Aceptada</span>
+                        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span> Pendiente</span>
+                        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-rose-400"></span> Día lleno (2/2)</span>
+                    </div>
+                </div>
+
+                <!-- Panel Derecho: Cliente (Proponer Cita) -->
+                <div id="client-propose-panel" class="lg:col-span-5 glass-card rounded-[2rem] p-5 sm:p-7 shadow-card">
+                    <div class="mb-4">
+                        <span class="text-[10px] font-bold uppercase tracking-wider text-taupe">Fecha seleccionada</span>
+                        <h3 id="selected-date-label" class="font-serif text-xl font-semibold text-burgundy">Hoy</h3>
+                    </div>
+
+                    <div id="day-availability-banner" class="text-[11px] p-2.5 rounded-xl border border-blush bg-ivory text-burgundy mb-4"></div>
+
+                    <form id="propose-form" onsubmit="event.preventDefault(); submitProposal();" class="space-y-4">
+                        <div>
+                            <label class="block text-xs font-medium text-burgundy mb-1">Hora propuesta</label>
+                            <input id="propose-time" type="time" required class="w-full px-4 py-2.5 rounded-xl bg-ivory border border-blush text-sm focus:outline-none focus:border-roseDark">
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-medium text-burgundy mb-2">Selecciona tus servicios</label>
+                            <div id="propose-services-list" class="space-y-2 max-h-56 overflow-y-auto pr-1 custom-scrollbar"></div>
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-medium text-burgundy mb-1">Notas o diseño deseado (opcional)</label>
+                            <textarea id="propose-notes" rows="2" placeholder="Ej. Francés minimalista en tonos nude..." class="w-full px-4 py-2 rounded-xl bg-ivory border border-blush text-xs focus:outline-none focus:border-roseDark"></textarea>
+                        </div>
+
+                        <div class="flex items-center justify-between pt-3 border-t border-blush">
+                            <div>
+                                <span class="text-[10px] uppercase text-taupe block">Total estimado</span>
+                                <span class="font-serif text-2xl font-bold text-burgundy"><span id="propose-total">$18</span></span>
+                                <span class="text-[11px] text-taupe ml-1">(<span id="propose-duration">60</span> min)</span>
+                            </div>
+                            <button type="submit" class="px-6 py-3 rounded-full bg-gradient-to-r from-burgundy to-roseDark hover:opacity-95 text-white text-xs font-semibold shadow-glow transition-all active:scale-[0.98]">
+                                Enviar propuesta
+                            </button>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- Panel Derecho: Manicurista (Citas del Día) -->
+                <div id="admin-day-panel" class="hidden lg:col-span-5 glass-card rounded-[2rem] p-5 sm:p-7 shadow-card">
+                    <div class="flex items-start justify-between mb-4">
+                        <div>
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-taupe">Resumen del día</span>
+                            <h3 id="admin-selected-date-label" class="font-serif text-xl font-semibold text-burgundy">Hoy</h3>
+                        </div>
+                        <span id="admin-day-count" class="text-[11px] font-semibold px-3 py-1 rounded-full bg-ivory border border-blush text-burgundy">0 citas</span>
+                    </div>
+                    <div id="admin-day-appointments" class="space-y-3"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 3. VISTA SOLICITUDES / MIS CITAS -->
+        <section id="view-admin" class="hidden space-y-6">
+            <div>
+                <h2 id="admin-view-title" class="font-serif text-2xl sm:text-3xl font-bold text-burgundy">Gestión de Solicitudes</h2>
+                <p id="admin-view-subtitle" class="text-xs text-taupe">Administra todas las propuestas de citas recibidas.</p>
+            </div>
+
+            <!-- Tarjetas KPI -->
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div class="bg-white rounded-2xl p-4 border border-blush shadow-card">
+                    <span class="text-[10px] uppercase tracking-wider text-taupe font-semibold">Total Citas</span>
+                    <p id="stat-total" class="font-serif text-2xl font-bold text-burgundy mt-1">0</p>
+                </div>
+                <div class="bg-white rounded-2xl p-4 border border-blush shadow-card">
+                    <span class="text-[10px] uppercase tracking-wider text-taupe font-semibold">Pendientes</span>
+                    <p id="stat-pending" class="font-serif text-2xl font-bold text-amber-600 mt-1">0</p>
+                </div>
+                <div class="bg-white rounded-2xl p-4 border border-blush shadow-card">
+                    <span class="text-[10px] uppercase tracking-wider text-taupe font-semibold">Aceptadas</span>
+                    <p id="stat-confirmed" class="font-serif text-2xl font-bold text-emerald-600 mt-1">0</p>
+                </div>
+                <div class="bg-white rounded-2xl p-4 border border-blush shadow-card">
+                    <span class="text-[10px] uppercase tracking-wider text-taupe font-semibold">Proyección</span>
+                    <p id="stat-revenue" class="font-serif text-2xl font-bold text-burgundy mt-1">$0</p>
+                </div>
+            </div>
+
+            <!-- Filtros y búsqueda -->
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="flex flex-wrap gap-2">
+                    <button onclick="filterAppointments('todas', this)" class="status-filter active px-4 py-1.5 rounded-full text-xs font-medium bg-burgundy text-white">Todas</button>
+                    <button onclick="filterAppointments('Pendiente', this)" class="status-filter px-4 py-1.5 rounded-full text-xs font-medium bg-white border border-blush text-taupe">Pendientes</button>
+                    <button onclick="filterAppointments('Aceptada', this)" class="status-filter px-4 py-1.5 rounded-full text-xs font-medium bg-white border border-blush text-taupe">Aceptadas</button>
+                    <button onclick="filterAppointments('Cancelada', this)" class="status-filter px-4 py-1.5 rounded-full text-xs font-medium bg-white border border-blush text-taupe">Canceladas</button>
+                </div>
+                <input id="search-appointments" oninput="renderAppointments()" type="search" placeholder="Buscar por clienta, ID o servicio..." class="w-full sm:w-64 px-4 py-2 rounded-full bg-white border border-blush text-xs focus:outline-none focus:border-roseDark">
+            </div>
+
+            <div id="appointments-list" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+        </section>
+
+        <!-- 4. VISTA FINANZAS (SOLO ADMIN) -->
+        <section id="view-finance" class="hidden space-y-6">
+            <div>
+                <h2 class="font-serif text-2xl sm:text-3xl font-bold text-burgundy">Finanzas y Configuración</h2>
+                <p class="text-xs text-taupe">Resumen de ingresos confirmados y ajustes de notificaciones.</p>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div class="bg-white rounded-3xl p-5 border border-blush shadow-card">
+                    <span class="text-[10px] font-bold uppercase tracking-wider text-taupe">Esta semana</span>
+                    <p id="fin-week-total" class="font-serif text-3xl font-bold text-burgundy mt-1">$0</p>
+                    <p id="fin-week-count" class="text-[11px] text-taupe mt-1">0 citas aceptadas</p>
+                </div>
+                <div class="bg-white rounded-3xl p-5 border border-blush shadow-card">
+                    <span class="text-[10px] font-bold uppercase tracking-wider text-taupe">Este mes (<span id="fin-month-name" class="capitalize"></span>)</span>
+                    <p id="fin-month-total" class="font-serif text-3xl font-bold text-emerald-700 mt-1">$0</p>
+                    <p id="fin-month-count" class="text-[11px] text-taupe mt-1">0 citas aceptadas</p>
+                </div>
+                <div class="bg-white rounded-3xl p-5 border border-blush shadow-card">
+                    <span class="text-[10px] font-bold uppercase tracking-wider text-taupe">Histórico total</span>
+                    <p id="fin-all-total" class="font-serif text-3xl font-bold text-burgundy mt-1">$0</p>
+                    <p id="fin-all-count" class="text-[11px] text-taupe mt-1">0 citas aceptadas</p>
+                </div>
+            </div>
+
+            <div class="bg-white rounded-3xl p-5 sm:p-6 border border-blush shadow-card">
+                <h3 class="font-serif text-lg font-semibold text-burgundy mb-4">Detalle del mes</h3>
+                <div id="fin-details-list" class="space-y-2.5"></div>
+            </div>
+
+            <!-- Notificaciones del navegador -->
+            <div class="bg-white rounded-3xl p-5 sm:p-6 border border-blush shadow-card flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h3 class="font-serif text-lg font-semibold text-burgundy">Alertas del Navegador</h3>
+                        <span id="browser-notif-status" class="text-[11px] font-semibold px-3 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200">Sin permiso</span>
+                    </div>
+                    <p class="text-xs text-taupe mt-1">Recibe una notificación inmediata cada vez que entre una nueva solicitud de cita.</p>
+                </div>
+                <button type="button" onclick="requestNotificationPermission(true)" class="px-5 py-2.5 rounded-full bg-burgundy hover:bg-roseDark text-white text-xs font-semibold transition-colors whitespace-nowrap">
+                    <i class="fa-regular fa-bell mr-1.5"></i> Activar alertas
+                </button>
+            </div>
+
+            <!-- Configuración EmailJS -->
+            <div class="bg-white rounded-3xl p-5 sm:p-6 border border-blush shadow-card space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                        <h3 class="font-serif text-lg font-semibold text-burgundy">Notificaciones por Correo (EmailJS)</h3>
+                        <p class="text-xs text-taupe">Pega tus claves de emailjs.com para recibir correos automáticos.</p>
+                    </div>
+                    <span id="emailjs-status-badge" class="text-[11px] font-semibold px-3 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 self-start sm:self-auto">Sin configurar</span>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label class="block text-[11px] font-medium text-burgundy mb-1">Public Key</label>
+                        <input id="cfg-emailjs-public" type="text" placeholder="Ej. user_xxxxx" class="w-full px-3.5 py-2 rounded-xl bg-ivory border border-blush text-xs focus:outline-none focus:border-roseDark">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-medium text-burgundy mb-1">Service ID</label>
+                        <input id="cfg-emailjs-service" type="text" placeholder="Ej. service_xxxxx" class="w-full px-3.5 py-2 rounded-xl bg-ivory border border-blush text-xs focus:outline-none focus:border-roseDark">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-medium text-burgundy mb-1">Template ID</label>
+                        <input id="cfg-emailjs-template" type="text" placeholder="Ej. template_xxxxx" class="w-full px-3.5 py-2 rounded-xl bg-ivory border border-blush text-xs focus:outline-none focus:border-roseDark">
+                    </div>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <button type="button" onclick="saveEmailJSConfig()" class="px-5 py-2 rounded-full bg-burgundy hover:bg-roseDark text-white text-xs font-semibold transition-colors">
+                        Guardar configuración
+                    </button>
+                    <button type="button" onclick="sendTestEmail()" class="px-5 py-2 rounded-full bg-ivory hover:bg-blush text-burgundy border border-blush text-xs font-semibold transition-colors">
+                        Enviar correo de prueba
+                    </button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Footer -->
+    <footer class="border-t border-blush bg-white/60 py-4 text-center text-[11px] text-taupe">
+        © <span id="current-year"></span> NL Nails — Todos los derechos reservados.
+    </footer>
+
+    <!-- Modal de Confirmación / WhatsApp -->
+    <div id="confirmation-modal" class="hidden fixed inset-0 z-50 bg-burgundy/40 backdrop-blur-sm items-center justify-center p-4">
+        <div class="bg-white rounded-3xl p-6 max-w-md w-full border border-blush shadow-2xl space-y-4 animate-fade-in">
+            <div class="flex items-start justify-between gap-3">
+                <div class="flex items-center gap-3">
+                    <div class="w-11 h-11 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl">
+                        <i class="fa-brands fa-whatsapp"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-serif text-xl font-bold text-burgundy leading-tight">Confirmación lista</h3>
+                        <p class="text-[11px] text-taupe">Envía el mensaje por WhatsApp</p>
+                    </div>
+                </div>
+                <button type="button" onclick="closeModal()" class="w-8 h-8 rounded-full bg-ivory hover:bg-blush text-taupe flex items-center justify-center">
+                    <i class="fa-solid fa-xmark text-sm"></i>
+                </button>
+            </div>
+
+            <div id="modal-booking-details" class="bg-ivory/80 rounded-2xl p-4 border border-blush text-xs space-y-1.5"></div>
+
+            <div class="flex flex-col gap-2">
+                <a id="modal-whatsapp-link" href="#" target="_blank" rel="noopener noreferrer" class="w-full py-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors shadow-sm">
+                    <i class="fa-brands fa-whatsapp text-base"></i>
+                    <span>Enviar confirmación por WhatsApp</span>
+                </a>
+                <div class="grid grid-cols-2 gap-2">
+                    <button type="button" onclick="copyBookingSummary()" class="py-2.5 rounded-full bg-ivory hover:bg-blush text-burgundy border border-blush text-xs font-medium transition-colors">
+                        <i class="fa-regular fa-copy mr-1"></i> Copiar texto
+                    </button>
+                    <button type="button" onclick="closeModalAndViewAdmin()" class="py-2.5 rounded-full bg-burgundy hover:bg-roseDark text-white text-xs font-medium transition-colors">
+                        Ver citas
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- FUNCIONES DEL CALENDARIO ---
+        function changeMonth(delta) {
+            calMonth += delta;
+            if (calMonth < 0) {
+                calMonth = 11;
+                calYear--;
+            } else if (calMonth > 11) {
+                calMonth = 0;
+                calYear++;
+            }
+            renderCalendar();
+        }
+
+        function renderCalendar() {
+            const grid = document.getElementById('calendar-grid');
+            const label = document.getElementById('calendar-month-label');
+            if (!grid || !label) return;
+
+            const monthDate = new Date(calYear, calMonth, 1);
+            label.textContent = monthDate.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
+
+            const selLabel = document.getElementById('selected-date-label');
+            const adminSelLabel = document.getElementById('admin-selected-date-label');
+            const humanSel = formatDateHuman(selectedDateISO);
+            if (selLabel) selLabel.textContent = humanSel;
+            if (adminSelLabel) adminSelLabel.textContent = humanSel;
+
+            const firstDay = (monthDate.getDay() + 6) % 7;
+            const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+            const todayISO = getFormattedDateISO(new Date());
+            const isSuper = currentUser && currentUser.role === 'superusuario';
+
+            let html = '';
+            for (let i = 0; i < firstDay; i++) {
+                html += `<div class="h-12 sm:h-14"></div>`;
+            }
+
+            for (let d = 1; d <= daysInMonth; d++) {
+                const iso = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                const isSelected = iso === selectedDateISO;
+                const isToday = iso === todayISO;
+                const isPast = iso < todayISO;
+                const dayApts = appointments.filter(a => a.date === iso && a.status !== 'Cancelada');
+                const isFull = dayApts.length >= 2;
+                const hasAccepted = dayApts.some(a => a.status === 'Aceptada');
+                const hasPending = dayApts.some(a => a.status === 'Pendiente');
+
+                if (isPast && !isSuper) {
+                    html += `
+                        <button type="button" disabled class="h-12 sm:h-14 rounded-2xl border border-transparent bg-ivory/40 text-taupe/40 line-through cursor-not-allowed flex flex-col items-center justify-center text-xs font-medium">
+                            <span>${d}</span>
+                        </button>
+                    `;
+                    continue;
+                }
+
+                let btnClasses = 'bg-ivory/70 border-blush text-burgundy hover:border-roseDust';
+                if (isSelected) btnClasses = 'bg-burgundy border-burgundy text-white shadow-sm';
+                else if (isFull) btnClasses = 'bg-rose-50 border-rose-200 text-rose-700';
+                else if (isToday) btnClasses = 'bg-goldLight border-gold/60 text-burgundy font-bold';
+
+                const dots = `
+                    <div class="flex items-center gap-0.5 mt-0.5">
+                        ${isFull ? '<span class="w-1.5 h-1.5 rounded-full bg-rose-400"></span>' : ''}
+                        ${hasAccepted ? '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>' : ''}
+                        ${hasPending ? '<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>' : ''}
+                    </div>
+                `;
+
+                html += `
+                    <button type="button" onclick="selectCalendarDay('${iso}')" class="h-12 sm:h-14 rounded-2xl border ${btnClasses} flex flex-col items-center justify-center text-xs font-medium transition-all">
+                        <span>${d}</span>
+                        ${dots}
+                    </button>
+                `;
+            }
+
+            grid.innerHTML = html;
+
+            if (isSuper) {
+                renderAdminDayPanel();
+            } else {
+                updateDayAvailabilityBanner();
+            }
+        }
+    </script>
+</body>
+</html>
