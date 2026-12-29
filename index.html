@@ -95,7 +95,6 @@
                 db = getFirestore(app);
                 firebaseReady = true;
 
-                // Guardar referencias globales para sincronización
                 window._fb = { collection, doc, setDoc, deleteDoc, onSnapshot };
 
                 // Sincronización en tiempo real de usuarios
@@ -108,13 +107,30 @@
                     }
                 }, (err) => console.warn('Error escuchando usuarios en Firebase:', err));
 
+                // Sincronización en tiempo real de servicios y precios
+                onSnapshot(collection(db, 'nl_nails_services'), (snapshot) => {
+                    const remoteServices = [];
+                    snapshot.forEach(d => remoteServices.push(d.data()));
+                    if (remoteServices.length > 0) {
+                        const orderMap = new Map(DEFAULT_SERVICES.map((s, i) => [s.id, i]));
+                        remoteServices.sort((a, b) => (orderMap.get(a.id) ?? 999) - (orderMap.get(b.id) ?? 999));
+                        SERVICES = remoteServices;
+                        localStorage.setItem(STORAGE_SERVICES_KEY, JSON.stringify(SERVICES));
+                        if (currentUser) {
+                            renderProposeServices();
+                            if (currentUser.role === 'superusuario') {
+                                renderServicesManager();
+                            }
+                        }
+                    }
+                }, (err) => console.warn('Error escuchando servicios en Firebase:', err));
+
                 // Sincronización en tiempo real de citas
                 onSnapshot(collection(db, 'nl_nails_appointments'), (snapshot) => {
                     const remoteApts = [];
                     snapshot.forEach(d => remoteApts.push(d.data()));
                     remoteApts.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
 
-                    // Detectar citas realmente nuevas (por ID, no solo por cantidad)
                     const brandNewApts = firebaseInitialLoadDone
                         ? remoteApts.filter(a => !knownAppointmentIds.has(a.id))
                         : [];
@@ -151,11 +167,14 @@
         const STORAGE_APTS_KEY = 'nl_nails_appointments_v1';
         const STORAGE_SESSION_KEY = 'nl_nails_session_v1';
         const STORAGE_EMAILJS_KEY = 'nl_nails_emailjs_v1';
+        const STORAGE_SERVICES_KEY = 'nl_nails_services_v1';
+
+        const NOTIFICATION_EMAIL = 'nailsnl65@gmail.com';
 
         const EMAILJS_CONFIG = {
-            PUBLIC_KEY: 'TU_PUBLIC_KEY',
-            SERVICE_ID: 'TU_SERVICE_ID',
-            TEMPLATE_ID: 'TU_TEMPLATE_ID'
+            PUBLIC_KEY: 'TR81gli3g37llCmD_',
+            SERVICE_ID: 'service_q9bqkwi',
+            TEMPLATE_ID: 'template_uq766ot'
         };
 
         let users = [];
@@ -168,7 +187,7 @@
         let selectedServiceIds = ['semi-mani'];
         let statusFilter = 'todas';
 
-        const SERVICES = [
+        const DEFAULT_SERVICES = [
             { id: 'semi-mani', name: 'Manicura Semipermanente', price: 18, duration: 60 },
             { id: 'soft-gel', name: 'Uñas Soft Gel (Sencillas)', price: 28, duration: 90 },
             { id: 'acrilicas', name: 'Acrílicas Esculpidas', price: 35, duration: 120 },
@@ -176,6 +195,33 @@
             { id: 'pedicura', name: 'Pedicura Completa', price: 22, duration: 60 },
             { id: 'nail-art', name: 'Nail Art / Diseño Especial', price: 8, duration: 25 }
         ];
+
+        let SERVICES = [...DEFAULT_SERVICES];
+
+        function loadServices() {
+            try {
+                const stored = localStorage.getItem(STORAGE_SERVICES_KEY);
+                if (stored) {
+                    const parsed = JSON.parse(stored);
+                    if (Array.isArray(parsed) && parsed.length > 0) {
+                        SERVICES = parsed;
+                        return;
+                    }
+                }
+            } catch (e) {
+                console.warn('Error cargando servicios:', e);
+            }
+            SERVICES = [...DEFAULT_SERVICES];
+        }
+
+        function saveServicesToStorage() {
+            localStorage.setItem(STORAGE_SERVICES_KEY, JSON.stringify(SERVICES));
+            if (firebaseReady && db && window._fb) {
+                SERVICES.forEach(s => {
+                    window._fb.setDoc(window._fb.doc(db, 'nl_nails_services', s.id), s).catch(() => {});
+                });
+            }
+        }
 
         // --- FUNCIONES AUXILIARES DE FECHA Y HORA ---
         function getFormattedDateISO(date) {
@@ -239,9 +285,17 @@
                 const stored = localStorage.getItem(STORAGE_EMAILJS_KEY);
                 if (stored) {
                     const parsed = JSON.parse(stored);
-                    EMAILJS_CONFIG.PUBLIC_KEY = parsed.PUBLIC_KEY || EMAILJS_CONFIG.PUBLIC_KEY;
-                    EMAILJS_CONFIG.SERVICE_ID = parsed.SERVICE_ID || EMAILJS_CONFIG.SERVICE_ID;
-                    EMAILJS_CONFIG.TEMPLATE_ID = parsed.TEMPLATE_ID || EMAILJS_CONFIG.TEMPLATE_ID;
+                    const hasOldPlaceholders =
+                        parsed.PUBLIC_KEY === 'TU_PUBLIC_KEY' ||
+                        parsed.SERVICE_ID === 'TU_SERVICE_ID' ||
+                        parsed.TEMPLATE_ID === 'TU_TEMPLATE_ID';
+                    if (!hasOldPlaceholders) {
+                        EMAILJS_CONFIG.PUBLIC_KEY = parsed.PUBLIC_KEY || EMAILJS_CONFIG.PUBLIC_KEY;
+                        EMAILJS_CONFIG.SERVICE_ID = parsed.SERVICE_ID || EMAILJS_CONFIG.SERVICE_ID;
+                        EMAILJS_CONFIG.TEMPLATE_ID = parsed.TEMPLATE_ID || EMAILJS_CONFIG.TEMPLATE_ID;
+                    } else {
+                        localStorage.setItem(STORAGE_EMAILJS_KEY, JSON.stringify(EMAILJS_CONFIG));
+                    }
                 }
             } catch (e) {
                 console.warn('Error cargando config de EmailJS:', e);
@@ -260,9 +314,9 @@
             const tplEl = document.getElementById('cfg-emailjs-template');
             const badge = document.getElementById('emailjs-status-badge');
 
-            if (pubEl && EMAILJS_CONFIG.PUBLIC_KEY !== 'TU_PUBLIC_KEY') pubEl.value = EMAILJS_CONFIG.PUBLIC_KEY;
-            if (srvEl && EMAILJS_CONFIG.SERVICE_ID !== 'TU_SERVICE_ID') srvEl.value = EMAILJS_CONFIG.SERVICE_ID;
-            if (tplEl && EMAILJS_CONFIG.TEMPLATE_ID !== 'TU_TEMPLATE_ID') tplEl.value = EMAILJS_CONFIG.TEMPLATE_ID;
+            if (pubEl) pubEl.value = EMAILJS_CONFIG.PUBLIC_KEY;
+            if (srvEl) srvEl.value = EMAILJS_CONFIG.SERVICE_ID;
+            if (tplEl) tplEl.value = EMAILJS_CONFIG.TEMPLATE_ID;
 
             if (badge) {
                 if (isEmailJSConfigured()) {
@@ -311,13 +365,12 @@
                 showToast('Primero guarda tus claves de EmailJS.', 'warning');
                 return;
             }
-            const adminUser = users.find(u => u.role === 'superusuario');
-            const toEmail = (currentUser && currentUser.email) || (adminUser && adminUser.email);
-            if (!toEmail) return;
+            const toEmail = NOTIFICATION_EMAIL;
 
             try {
                 await emailjs.send(EMAILJS_CONFIG.SERVICE_ID, EMAILJS_CONFIG.TEMPLATE_ID, {
                     to_email: toEmail,
+                    email: toEmail,
                     to_name: (currentUser && currentUser.name) || 'Manicurista',
                     appointment_status: 'PRUEBA DE NOTIFICACIÓN ✅',
                     appointment_date: formatDateHuman(getFormattedDateISO(new Date())),
@@ -361,6 +414,7 @@
             document.getElementById('view-auth').classList.remove('hidden');
             document.getElementById('view-calendar').classList.add('hidden');
             document.getElementById('view-admin').classList.add('hidden');
+            document.getElementById('view-services').classList.add('hidden');
             document.getElementById('view-finance').classList.add('hidden');
             document.getElementById('header-auth-area').classList.add('hidden');
         }
@@ -451,6 +505,7 @@
                 : 'inline-block text-[10px] font-medium px-2 py-0.5 rounded-full mt-1 bg-blush text-burgundy';
 
             const financeTabBtn = document.getElementById('tab-btn-finance');
+            const servicesTabBtn = document.getElementById('tab-btn-services');
             const adminTabLabel = document.getElementById('tab-admin-label');
             const clientPanel = document.getElementById('client-propose-panel');
             const adminDayPanel = document.getElementById('admin-day-panel');
@@ -461,6 +516,7 @@
 
             if (isSuper) {
                 financeTabBtn.classList.remove('hidden');
+                servicesTabBtn.classList.remove('hidden');
                 adminTabLabel.textContent = 'Solicitudes';
                 clientPanel.classList.add('hidden');
                 adminDayPanel.classList.remove('hidden');
@@ -474,6 +530,7 @@
                 }
             } else {
                 financeTabBtn.classList.add('hidden');
+                servicesTabBtn.classList.add('hidden');
                 adminTabLabel.textContent = 'Mis Citas';
                 clientPanel.classList.remove('hidden');
                 adminDayPanel.classList.add('hidden');
@@ -509,18 +566,20 @@
                 return;
             }
             const isSuper = currentUser.role === 'superusuario';
-            if (tab === 'finance' && !isSuper) {
+            if ((tab === 'finance' || tab === 'services') && !isSuper) {
                 tab = 'calendar';
             }
 
             document.getElementById('view-calendar').classList.add('hidden');
             document.getElementById('view-admin').classList.add('hidden');
+            document.getElementById('view-services').classList.add('hidden');
             document.getElementById('view-finance').classList.add('hidden');
 
             const btnCal = document.getElementById('tab-btn-calendar');
             const btnAdmin = document.getElementById('tab-btn-admin');
+            const btnSrv = document.getElementById('tab-btn-services');
             const btnFin = document.getElementById('tab-btn-finance');
-            [btnCal, btnAdmin, btnFin].forEach(b => {
+            [btnCal, btnAdmin, btnSrv, btnFin].forEach(b => {
                 if (!b) return;
                 b.classList.remove('bg-burgundy', 'text-white', 'shadow-sm');
                 b.classList.add('text-taupe');
@@ -536,6 +595,11 @@
                 btnAdmin.classList.add('bg-burgundy', 'text-white', 'shadow-sm');
                 btnAdmin.classList.remove('text-taupe');
                 renderAppointments();
+            } else if (tab === 'services' && isSuper) {
+                document.getElementById('view-services').classList.remove('hidden');
+                btnSrv.classList.add('bg-burgundy', 'text-white', 'shadow-sm');
+                btnSrv.classList.remove('text-taupe');
+                renderServicesManager();
             } else if (tab === 'finance' && isSuper) {
                 document.getElementById('view-finance').classList.remove('hidden');
                 btnFin.classList.add('bg-burgundy', 'text-white', 'shadow-sm');
@@ -581,6 +645,7 @@
             if (yearEl) {
                 yearEl.textContent = new Date().getFullYear();
             }
+            loadServices();
             loadEmailJSConfig();
             loadUsers();
             loadAppointments();
@@ -640,6 +705,7 @@
         // --- PANEL CLIENTE: PROPONER CITA ---
         function renderProposeServices() {
             const list = document.getElementById('propose-services-list');
+            if (!list) return;
             list.innerHTML = SERVICES.map(s => {
                 const checked = selectedServiceIds.includes(s.id);
                 return `
@@ -667,10 +733,91 @@
 
         function updateProposeTotal() {
             const chosen = SERVICES.filter(s => selectedServiceIds.includes(s.id));
-            const total = chosen.reduce((sum, s) => sum + s.price, 0);
-            const dur = chosen.reduce((sum, s) => sum + s.duration, 0);
-            document.getElementById('propose-total').textContent = `$${total}`;
-            document.getElementById('propose-duration').textContent = dur;
+            const total = chosen.reduce((sum, s) => sum + Number(s.price), 0);
+            const dur = chosen.reduce((sum, s) => sum + Number(s.duration), 0);
+            const totalEl = document.getElementById('propose-total');
+            const durEl = document.getElementById('propose-duration');
+            if (totalEl) totalEl.textContent = `$${total}`;
+            if (durEl) durEl.textContent = dur;
+        }
+
+        // --- PANEL SUPERUSUARIO: GESTIÓN DE SERVICIOS (NOMBRE, PRECIO Y DURACIÓN) ---
+        function renderServicesManager() {
+            const container = document.getElementById('services-manager-list');
+            if (!container) return;
+            container.innerHTML = SERVICES.map(s => `
+                <div class="bg-white rounded-3xl p-5 border border-blush shadow-card flex flex-col md:flex-row md:items-end justify-between gap-4">
+                    <div class="flex-1 min-w-[200px]">
+                        <label class="block text-[10px] font-semibold uppercase tracking-wider text-taupe mb-1">Nombre del servicio</label>
+                        <input id="srv-name-${s.id}" type="text" value="${s.name.replace(/"/g, '&quot;')}" class="w-full px-3.5 py-2 rounded-xl bg-ivory border border-blush text-sm font-semibold text-burgundy focus:outline-none focus:border-roseDark">
+                    </div>
+                    <div class="flex flex-wrap items-end gap-3">
+                        <div class="w-28">
+                            <label class="block text-[10px] font-semibold uppercase tracking-wider text-taupe mb-1">Precio ($)</label>
+                            <input id="srv-price-${s.id}" type="number" min="0" step="0.5" value="${s.price}" class="w-full px-3 py-2 rounded-xl bg-ivory border border-blush text-sm font-semibold text-burgundy focus:outline-none focus:border-roseDark">
+                        </div>
+                        <div class="w-28">
+                            <label class="block text-[10px] font-semibold uppercase tracking-wider text-taupe mb-1">Duración (min)</label>
+                            <input id="srv-dur-${s.id}" type="number" min="5" step="5" value="${s.duration}" class="w-full px-3 py-2 rounded-xl bg-ivory border border-blush text-sm text-burgundy focus:outline-none focus:border-roseDark">
+                        </div>
+                        <button type="button" onclick="saveSingleService('${s.id}')" class="px-4 py-2 rounded-full bg-burgundy hover:bg-roseDark text-white text-xs font-semibold transition-colors">
+                            Guardar
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function saveSingleService(id) {
+            const srv = SERVICES.find(s => s.id === id);
+            if (!srv) return;
+            const newName = (document.getElementById(`srv-name-${id}`)?.value || '').trim();
+            const newPrice = parseFloat(document.getElementById(`srv-price-${id}`)?.value);
+            const newDur = parseInt(document.getElementById(`srv-dur-${id}`)?.value, 10);
+
+            if (!newName || isNaN(newPrice) || newPrice < 0 || isNaN(newDur) || newDur < 5) {
+                showToast('Ingresa un nombre, precio y duración válidos.', 'warning');
+                return;
+            }
+
+            srv.name = newName;
+            srv.price = newPrice;
+            srv.duration = newDur;
+            saveServicesToStorage();
+            renderProposeServices();
+            showToast(`"${srv.name}" actualizado ($${srv.price}).`, 'success');
+        }
+
+        function saveAllServices() {
+            let valid = true;
+            SERVICES.forEach(s => {
+                const n = (document.getElementById(`srv-name-${s.id}`)?.value || '').trim();
+                const p = parseFloat(document.getElementById(`srv-price-${s.id}`)?.value);
+                const d = parseInt(document.getElementById(`srv-dur-${s.id}`)?.value, 10);
+                if (!n || isNaN(p) || p < 0 || isNaN(d) || d < 5) {
+                    valid = false;
+                }
+            });
+            if (!valid) {
+                showToast('Verifica que todos los nombres, precios y duraciones sean válidos.', 'warning');
+                return;
+            }
+            SERVICES.forEach(s => {
+                s.name = document.getElementById(`srv-name-${s.id}`).value.trim();
+                s.price = parseFloat(document.getElementById(`srv-price-${s.id}`).value);
+                s.duration = parseInt(document.getElementById(`srv-dur-${s.id}`).value, 10);
+            });
+            saveServicesToStorage();
+            renderProposeServices();
+            showToast('¡Todos los servicios han sido actualizados!', 'success');
+        }
+
+        function resetDefaultServices() {
+            SERVICES = DEFAULT_SERVICES.map(s => ({ ...s }));
+            saveServicesToStorage();
+            renderServicesManager();
+            renderProposeServices();
+            showToast('Servicios restablecidos a los valores iniciales.', 'info');
         }
 
         function submitProposal() {
@@ -717,8 +864,8 @@
                 services: chosen,
                 date: selectedDateISO,
                 time: timeVal,
-                totalPrice: chosen.reduce((s, x) => s + x.price, 0),
-                totalDuration: chosen.reduce((s, x) => s + x.duration, 0),
+                totalPrice: chosen.reduce((s, x) => s + Number(x.price), 0),
+                totalDuration: chosen.reduce((s, x) => s + Number(x.duration), 0),
                 status: 'Pendiente',
                 createdAt: new Date().toISOString()
             };
@@ -782,6 +929,7 @@
 
                 await emailjs.send(EMAILJS_CONFIG.SERVICE_ID, EMAILJS_CONFIG.TEMPLATE_ID, {
                     to_email: toEmail,
+                    email: toEmail,
                     to_name: apt.clientName,
                     appointment_status: statusText,
                     appointment_date: formatDateHuman(apt.date),
@@ -798,24 +946,31 @@
         }
 
         async function notifyManicuristByEmail(apt) {
-            const adminUser = users.find(u => u.role === 'superusuario');
-            const toEmail = adminUser ? adminUser.email : null;
+            const toEmail = NOTIFICATION_EMAIL;
             if (!toEmail || !isEmailJSConfigured() || !window.emailjs) return;
 
             try {
-                const message = `¡Hola ${adminUser.name}! Tienes una nueva solicitud de cita de ${apt.clientName} (${apt.clientPhone}) para el ${formatDateHuman(apt.date)} a las ${formatTime12h(apt.time)}.`;
+                const servicesList = apt.services.map(s => s.name).join(', ');
+                const message = `¡Hola NL Nails! Tienes una nueva solicitud de cita de ${apt.clientName} (${apt.clientEmail}, Tel: ${apt.clientPhone}) para el ${formatDateHuman(apt.date)} a las ${formatTime12h(apt.time)}.${apt.notes ? ` Nota: ${apt.notes}` : ''}`;
                 await emailjs.send(EMAILJS_CONFIG.SERVICE_ID, EMAILJS_CONFIG.TEMPLATE_ID, {
                     to_email: toEmail,
-                    to_name: adminUser.name,
+                    email: toEmail,
+                    to_name: 'NL Nails',
+                    client_name: apt.clientName,
+                    client_email: apt.clientEmail,
+                    client_phone: apt.clientPhone,
+                    notes: apt.notes || 'Ninguna',
                     appointment_status: 'NUEVA SOLICITUD 🔔',
                     appointment_date: formatDateHuman(apt.date),
                     appointment_time: formatTime12h(apt.time),
-                    services: apt.services.map(s => s.name).join(', '),
+                    services: servicesList,
                     total_price: `$${apt.totalPrice}`,
                     message: message
                 });
+                showToast(`Correo de notificación enviado a ${toEmail}`, 'info');
             } catch (error) {
                 console.error('Error notificando a la manicurista por correo:', error);
+                showToast('No se pudo enviar el correo de notificación con EmailJS.', 'warning');
             }
         }
 
@@ -1008,6 +1163,10 @@
                         <i class="fa-regular fa-clipboard"></i>
                         <span id="tab-admin-label" class="inline">Solicitudes</span>
                         <span id="appointments-badge" class="hidden absolute -top-1 -right-1 w-4 h-4 rounded-full bg-roseDark text-white text-[9px] font-bold items-center justify-center">0</span>
+                    </button>
+                    <button id="tab-btn-services" onclick="switchTab('services')" class="hidden px-3 sm:px-4 py-1.5 rounded-full text-xs font-medium text-taupe hover:text-burgundy transition-all">
+                        <i class="fa-solid fa-tags mr-1"></i>
+                        <span class="hidden sm:inline">Precios</span>
                     </button>
                     <button id="tab-btn-finance" onclick="switchTab('finance')" class="hidden px-3 sm:px-4 py-1.5 rounded-full text-xs font-medium text-taupe hover:text-burgundy transition-all">
                         <i class="fa-solid fa-chart-line mr-1"></i>
@@ -1224,7 +1383,27 @@
             <div id="appointments-list" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
         </section>
 
-        <!-- 4. VISTA FINANZAS (SOLO ADMIN) -->
+        <!-- 4. VISTA PRECIOS Y SERVICIOS (SOLO SUPERUSUARIO) -->
+        <section id="view-services" class="hidden space-y-6 animate-fade-in">
+            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                <div>
+                    <h2 class="font-serif text-2xl sm:text-3xl font-bold text-burgundy">Gestión de Servicios y Precios</h2>
+                    <p class="text-xs text-taupe">Edita el nombre, precio y duración de cada servicio. Se reflejan de inmediato en el calendario de tus clientas.</p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <button type="button" onclick="resetDefaultServices()" class="px-4 py-2 rounded-full bg-ivory hover:bg-blush text-burgundy border border-blush text-xs font-semibold transition-colors">
+                        Restablecer
+                    </button>
+                    <button type="button" onclick="saveAllServices()" class="px-5 py-2 rounded-full bg-gradient-to-r from-burgundy to-roseDark hover:opacity-95 text-white text-xs font-semibold shadow-glow transition-all">
+                        <i class="fa-regular fa-floppy-disk mr-1"></i> Guardar todos
+                    </button>
+                </div>
+            </div>
+
+            <div id="services-manager-list" class="space-y-3"></div>
+        </section>
+
+        <!-- 5. VISTA FINANZAS (SOLO ADMIN) -->
         <section id="view-finance" class="hidden space-y-6">
             <div>
                 <h2 class="font-serif text-2xl sm:text-3xl font-bold text-burgundy">Finanzas y Configuración</h2>
@@ -1273,9 +1452,9 @@
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
                         <h3 class="font-serif text-lg font-semibold text-burgundy">Notificaciones por Correo (EmailJS)</h3>
-                        <p class="text-xs text-taupe">Pega tus claves de emailjs.com para recibir correos automáticos.</p>
+                        <p class="text-xs text-taupe">Claves activas para recibir correos automáticos en <strong class="text-burgundy">nailsnl65@gmail.com</strong>.</p>
                     </div>
-                    <span id="emailjs-status-badge" class="text-[11px] font-semibold px-3 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 self-start sm:self-auto">Sin configurar</span>
+                    <span id="emailjs-status-badge" class="text-[11px] font-semibold px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 self-start sm:self-auto">Configurado</span>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
@@ -1510,7 +1689,6 @@
             const visible = getVisibleAppointments();
             const isSuper = currentUser && currentUser.role === 'superusuario';
 
-            // KPIs
             const statTotal = document.getElementById('stat-total');
             const statPending = document.getElementById('stat-pending');
             const statConfirmed = document.getElementById('stat-confirmed');
@@ -1587,7 +1765,6 @@
         }
 
         function cleanPhoneForWhatsApp(rawPhone) {
-            // Deja únicamente dígitos (elimina espacios, +, guiones, @ o correos)
             if (!rawPhone || String(rawPhone).includes('@')) return '';
             return String(rawPhone).replace(/\D/g, '');
         }
@@ -1635,7 +1812,6 @@
             const waLink = document.getElementById('modal-whatsapp-link');
             if (waLink) {
                 const encodedMsg = encodeURIComponent(summary);
-                // Solo incluir el número si es válido (puros dígitos); nunca un correo con @
                 waLink.href = cleanPhone
                     ? `https://wa.me/${cleanPhone}?text=${encodedMsg}`
                     : `https://wa.me/?text=${encodedMsg}`;
